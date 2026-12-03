@@ -1,0 +1,43 @@
+# Hält das kostenlose Supabase-Projekt wach: Supabase pausiert Projekte nach 7 Tagen ohne Datenbankaktivität.
+# Täglich wird die harmlose Funktion api_ping dreimal aufgerufen (Secrets: SUPABASE_URL, SUPABASE_ANON_KEY).
+# GitHub schaltet Zeitplan-Workflows in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität ab. Deshalb
+# schreibt der Workflow am 1. jedes Monats einen Zeitstempel ins Repo (= Aktivität). Falls er trotzdem einmal
+# abgeschaltet wurde: Actions -> "Supabase wachhalten" -> "Enable workflow" (siehe README).
+name: Supabase wachhalten
+on:
+  schedule:
+    - cron: "23 5 * * *"   # täglich 05:23 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: api_ping dreimal aufrufen
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          test -n "$SUPABASE_URL" -a -n "$SUPABASE_ANON_KEY" || { echo "Secrets SUPABASE_URL / SUPABASE_ANON_KEY fehlen"; exit 1; }
+          for i in 1 2 3; do
+            curl -fsS -X POST "$SUPABASE_URL/rest/v1/rpc/api_ping" \
+              -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              -H "Content-Type: application/json" -d '{}'
+            echo; sleep 3
+          done
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+      - name: Monatlicher Zeitstempel gegen die 60-Tage-Abschaltung
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d)" = "01" ]; then
+            mkdir -p .github/keepalive
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/keepalive/last-run.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/keepalive/last-run.txt
+            git commit -m "Wachhalten: Zeitstempel $(date -u +%Y-%m-%d)" && git push
+          else
+            echo "Kein Monatserster, kein Commit."
+          fi

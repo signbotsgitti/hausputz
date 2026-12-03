@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hausputz</title>
+  <meta name="description" content="Putzplan: Wochenplan, Fälligkeiten und Zuständigkeit für zwei Personen">
+  <meta name="theme-color" content="#0f1a1e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1c5a60" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Hausputz">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Limelight&family=Josefin+Sans:ital,wght@0,400;0,600;0,700;1,400&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12 2.5l2 2.2 2.9-.6.9 2.8 2.8.9-.6 2.9 2.2 2-2.2 2 .6 2.9-2.8.9-.9 2.8-2.9-.6-2 2.2-2-2.2-2.9.6-.9-2.8-2.8-.9.6-2.9L2.5 12l2.2-2-.6-2.9 2.8-.9.9-2.8 2.9.6z"/><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-week" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3.5 6h17v14h-17zM3.5 10h17M8 3v4M16 3v4"/><path fill="currentColor" d="M12 12l2 2-2 2-2-2z"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3.5 6h17v14h-17zM3.5 10h17M8 3v4M16 3v4"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 15h6m-2.5-2.5L15 15l-2.5 2.5"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 6h11M9 12h11M9 18h11"/><path fill="currentColor" d="M4.5 4.5 6 6l-1.5 1.5L3 6zM4.5 10.5 6 12l-1.5 1.5L3 12zM4.5 16.5 6 18l-1.5 1.5L3 18z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12M8 7l4-4 4 4M5 12v8h14v-8"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 20h4l11-11-4-4L4 16zM13 7l4 4"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 7H4v4M4.5 10.5A8 8 0 1 1 6 17"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-ornament" viewBox="0 0 120 12"><path fill="none" stroke="currentColor" stroke-width="1.2" d="M0 6h48M72 6h48"/><path fill="currentColor" d="M60 0l6 6-6 6-6-6zM52 6l-3 3-3-3 3-3zM68 6l3 3 3-3-3-3z"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="top">
+    <div class="sunburst" aria-hidden="true"></div>
+    <div class="top-inner">
+      <div class="brand">
+        <h1 class="title">Hausputz</h1>
+        <svg class="ornament" aria-hidden="true"><use href="#i-ornament"/></svg>
+      </div>
+      <button class="icon-btn" id="btn-settings" type="button" aria-label="Einstellungen" hidden>
+        <svg><use href="#i-gear"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main id="main" class="main">
+    <!-- Ohne Token -->
+    <section id="view-login" class="view" hidden>
+      <div class="deco-card login">
+        <h2 class="h-deco">Willkommen</h2>
+        <p>Diese App öffnet sich nur über einen persönlichen Link. Füge ihn hier ein, falls er nicht automatisch übernommen wurde.</p>
+        <label class="field">
+          <span>Persönlichen Link einfügen</span>
+          <input id="login-input" type="url" inputmode="url" autocomplete="off" placeholder="https://…/?u=…">
+        </label>
+        <button class="btn primary" id="login-btn" type="button">Öffnen</button>
+        <p class="muted small" id="login-msg"></p>
+      </div>
+    </section>
+
+    <!-- Diese Woche -->
+    <section id="view-week" class="view" hidden>
+      <div id="week-head"></div>
+      <div id="week-list"></div>
+      <section class="done-block">
+        <h3 class="section-title"><span>Diese Woche erledigt</span></h3>
+        <div id="week-done"></div>
+      </section>
+    </section>
+
+    <!-- Kommende Woche -->
+    <section id="view-next" class="view" hidden>
+      <div id="next-head"></div>
+      <div id="next-list"></div>
+    </section>
+
+    <!-- Alle Bauteile -->
+    <section id="view-items" class="view" hidden>
+      <div class="toolbar">
+        <button class="btn primary small" id="btn-new-item" type="button"><svg><use href="#i-plus"/></svg>Bauteil</button>
+        <button class="btn ghost small" id="btn-new-room" type="button"><svg><use href="#i-plus"/></svg>Raum</button>
+        <label class="toggle"><input type="checkbox" id="show-archived"><span>Archiv</span></label>
+      </div>
+      <div id="items-list"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button type="button" data-tab="week" class="tab active"><svg><use href="#i-week"/></svg><span>Diese Woche</span></button>
+    <button type="button" data-tab="next" class="tab"><svg><use href="#i-next"/></svg><span>Kommende</span></button>
+    <button type="button" data-tab="items" class="tab"><svg><use href="#i-list"/></svg><span>Bauteile</span></button>
+  </nav>
+
+  <!-- Bauteil-Detail (Erledigen, Verschieben, Rückgängig, Bearbeiten) -->
+  <dialog id="dlg-item" class="sheet"><div class="sheet-body" id="dlg-item-body"></div></dialog>
+  <!-- Bauteil anlegen/bearbeiten -->
+  <dialog id="dlg-edit" class="sheet"><form method="dialog" class="sheet-body" id="form-edit"></form></dialog>
+  <!-- Raum -->
+  <dialog id="dlg-room" class="sheet"><form method="dialog" class="sheet-body" id="form-room"></form></dialog>
+  <!-- Erledigung ändern -->
+  <dialog id="dlg-completion" class="sheet"><form method="dialog" class="sheet-body" id="form-completion"></form></dialog>
+  <!-- Einstellungen -->
+  <dialog id="dlg-settings" class="sheet"><div class="sheet-body" id="dlg-settings-body"></div></dialog>
+  <!-- Abwesenheit -->
+  <dialog id="dlg-absence" class="sheet"><form method="dialog" class="sheet-body" id="form-absence"></form></dialog>
+  <!-- Einladen / Link -->
+  <dialog id="dlg-invite" class="sheet"><form method="dialog" class="sheet-body" id="form-invite"></form></dialog>
+  <!-- Bestätigung -->
+  <dialog id="dlg-confirm" class="sheet"><form method="dialog" class="sheet-body" id="form-confirm"></form></dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

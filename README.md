@@ -1,0 +1,207 @@
+# Hausputz
+
+Installierbare PWA fürs iPhone: Putzplan für Kai und Christina. Auf einen Blick, was diese Woche zu putzen ist
+und wer dran ist, was nächste Woche ansteht und wann jedes Bauteil zuletzt erledigt wurde. Kein Passwort, keine
+Push-Nachrichten, keine Statistik.
+
+- **Frontend:** statische PWA ohne Build-Schritt (`public/`), mobil zuerst, Deutsch, hell/dunkel nach System
+- **Hosting:** GitHub Pages direkt aus dem Repo (Workflow: Tests, dann Deployment)
+- **Daten:** Supabase Postgres. Zugriff ausschließlich über `api_*`-Funktionen (security definer) mit persönlichem
+  Token; alle Tabellen haben Row Level Security ohne Policies. Im Repo stehen nur Projekt-URL und öffentlicher Key.
+- **Zugang:** persönlicher Link `?u=<token>` je Person, Token im localStorage
+- **Rechenlogik** (Fälligkeit, Wochenzuständigkeit, Fairness, Verschieben) in `public/lib/logic.js`, rein und mit
+  `node --test` getestet (`test/logic.test.mjs`); die SQL-API wird auf PGlite getestet (`test/api.test.mjs`)
+
+> **Hinweis zum Ablageort:** Dieser Ordner entstand im Repo `Schwimmgrueppchen`, weil die Sitzung kein neues
+> Repo anlegen durfte. Er ist vollständig eigenständig: Inhalt dieses Ordners in ein neues Repo `hausputz`
+> kopieren (inklusive `.github/`), dann gilt die Anleitung unten 1:1. Die Workflows laufen erst im eigenen Repo.
+> Umzug Schritt für Schritt: `docs/2026-12-03-UMZUG-neues-Repo.md`.
+
+## Schnellstart (lokal, ohne Supabase)
+
+```bash
+npm install
+npm test            # Rechenlogik + SQL-API (läuft auf PGlite, einer Postgres-Variante in Node)
+npm run dev         # Dev-Server, Link mit Token steht in der Konsole
+```
+
+Der Dev-Server bildet die Supabase-RPC-Schnittstelle auf einer PGlite-Datenbank nach (Daten nur im Speicher).
+`DEV_TODAY=2026-12-16 npm run dev` setzt das Datenbank-Datum; die App selbst nimmt das Gerätedatum (Europe/Berlin).
+
+## Übergabe: Schritt für Schritt
+
+Kosten: 0 €. Alles läuft im Browser.
+
+### 1. Supabase-Projekt anlegen und SQL-Skript ausführen
+1. https://supabase.com/dashboard → „New project“, Name z. B. `hausputz`, Region `Central EU (Frankfurt)`.
+   Das Datenbank-Passwort wird in der App nicht gebraucht.
+2. „SQL Editor“ → „New query“ → kompletten Inhalt von `supabase/2026-12-03-schema.sql` einfügen → „Run“.
+   Das Skript ist idempotent (mehrfach ausführbar) und legt beim ersten Lauf an: Kai, die Räume, alle Bauteile mit
+   Start-Turnus (Tabelle unten) und die Einstellungen (Startmontag = Montag der laufenden Woche, Startperson Kai).
+   Da noch keine Erledigung eingetragen ist, gelten alle Bauteile zunächst als sofort fällig. Tipp: In der ersten Woche
+   je Bauteil entweder erledigen oder unter „Bauteile“ → Bauteil → „Anderes Datum / andere Person“ das letzte
+   tatsächliche Datum eintragen; danach rechnet alles normal weiter.
+3. Kontrolle: „Table Editor“ → `persons` zeigt Kai.
+
+### 2. Projekt-URL und öffentlichen Schlüssel in `config.js` eintragen
+1. „Project Settings“ → „API Keys“: **Project URL** und **Publishable key** (`sb_publishable_…`, bei älteren
+   Projekten „anon public“) kopieren. **Niemals** den Secret/`service_role`-Key verwenden.
+2. In `public/config.js` eintragen und committen:
+   ```js
+   export const SUPABASE_URL = "https://xxxxxxxx.supabase.co";
+   export const SUPABASE_ANON_KEY = "sb_publishable_…";
+   ```
+
+### 3. GitHub Pages aktivieren
+1. Repo auf GitHub → „Settings“ → „Pages“ → „Source“: **GitHub Actions**.
+2. Der Workflow `.github/workflows/pages.yml` läuft bei jedem Push auf `main`: erst `npm test`, dann Deployment von
+   `public/`. URL: `https://<github-name>.github.io/hausputz/`.
+3. **GitHub Free:** Pages gibt es nur für öffentliche Repos. Das Repo enthält deshalb nichts Geheimes: nur
+   Projekt-URL und öffentlichen Key, nie Tokens (sie entstehen in der Datenbank).
+
+### 4. Wachhalte-Workflow einrichten
+Supabase pausiert kostenlose Projekte nach 7 Tagen ohne Datenbankaktivität. `.github/workflows/keepalive.yml` ruft
+täglich die harmlose Funktion `api_ping` dreimal auf.
+1. Repo → „Settings“ → „Secrets and variables“ → „Actions“ → „New repository secret“:
+   - `SUPABASE_URL` = Project URL
+   - `SUPABASE_ANON_KEY` = Publishable key (ist öffentlich, als Secret nur der Ordnung halber)
+2. „Actions“ → „Supabase wachhalten“ → „Run workflow“ zum Testen; der Lauf muss grün sein.
+3. **60-Tage-Falle:** GitHub schaltet Zeitplan-Workflows in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität ab.
+   Der Workflow schreibt deshalb am 1. jedes Monats einen Zeitstempel nach `.github/keepalive/last-run.txt` (ein
+   kleiner Commit = Aktivität). Sollte er trotzdem einmal abgeschaltet sein: „Actions“ → „Supabase wachhalten“ →
+   gelber Hinweis „This scheduled workflow is disabled“ → **Enable workflow**.
+
+### 5. Kais persönlichen Link abrufen, Christina einladen
+1. Supabase „SQL Editor“: `select name, token from public.persons;`
+2. Kais Link = `https://<github-name>.github.io/hausputz/?u=<token>` (den Token nie ins Repo schreiben).
+3. Link am iPhone in Safari öffnen. Dann ⚙ Einstellungen → „Person einladen“ → Name „Christina“ → „Teilen“.
+   Jede Person kann später Links neu erzeugen („Neuer Link“, der alte wird ungültig) und Personen deaktivieren.
+
+### 6. App auf dem iPhone zum Home-Bildschirm hinzufügen und Anmeldung prüfen
+Safari und die installierte App haben getrennten Speicher. Darum bleibt der Token bewusst in der Adresse (`?u=…`),
+und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Token enthält.
+**Abnahmepunkt auf dem echten iPhone:**
+1. Persönlichen Link in Safari öffnen → der Wochenplan erscheint.
+2. Teilen-Symbol → „Zum Home-Bildschirm“ → Hinzufügen.
+3. App vom Home-Bildschirm starten: Der Wochenplan muss sofort erscheinen, **ohne** das Feld „Persönlichen Link
+   einfügen“. Erscheint das Feld doch: Link hineinkopieren (oder aus Safari „Meinen Link teilen“), „Öffnen“ – ab dann
+   bleibt die Anmeldung in der App gespeichert.
+4. App schließen und erneut öffnen: Stand bleibt. Flugmodus: letzter Stand mit Zeitstempel bleibt lesbar, Änderungen
+   zeigen einen Hinweis.
+
+### Wenn Supabase das Projekt pausiert hat
+Die App zeigt dann „Keine Verbindung“ oder lädt endlos. Supabase-Dashboard → Projekt → gelber Hinweis „Project is
+paused“ → **Restore project** (dauert ein paar Minuten, Daten bleiben erhalten). Danach im Repo unter „Actions“
+prüfen, ob „Supabase wachhalten“ noch aktiv ist (siehe Schritt 4).
+
+## Bedienung in Kürze
+
+- **Diese Woche:** Zeitraum, wer dran ist (oder „Plan ruht“), fällige Bauteile nach Raum, Liegengebliebenes zuerst mit
+  „offen seit“. Haken = heute erledigt durch mich. Tipp auf die Zeile: anderes Datum/andere Person, verschieben,
+  letzte Erledigung ändern, rückgängig, Bauteil bearbeiten. Darunter „Diese Woche erledigt“ (Tipp = ändern).
+- **Fairness:** Hat die zuständige Person das Bauteil auch beim letzten Mal erledigt und ist nächste Woche die andere
+  dran, erscheint der Hinweis mit „Auf nächste Woche schieben“. Kein Zwang; mehrfaches Verschieben wird nur angezeigt.
+- **Kommende Woche:** wer dran ist, was fällig wird, plus Verschobenes („Doch diese Woche“ holt es zurück).
+- **Bauteile:** alles nach Raum mit Turnus, Status, zuletzt, nächste Fälligkeit. Anlegen, bearbeiten, archivieren,
+  Räume anlegen/umbenennen. Turnus-Schnellwahl: 3 Tage, 1/2/4 Wochen, 3/6 Monate, 1 Jahr oder frei.
+- **⚙ Einstellungen:** Abwesenheiten (für beide), Personen und Einladungslinks, Startmontag und Startperson.
+
+## Regeln (so rechnet die App)
+
+- Fälligkeit = letzte Erledigung + Turnus (Kalendermonate: 31.01. + 1 Monat = letzter Februartag). Ohne Erledigung
+  sofort fällig. Ohne Turnus nicht eingeplant („Turnus fehlt“).
+- Fällig = Fälligkeit spätestens am Sonntag der laufenden Woche; sonst erledigt. Liegengebliebenes bleibt fällig.
+- Zuständigkeit wechselt jeden Montag ab Startmontag/Startperson, nicht über Kalenderwochen (2026 hat KW 53).
+- Abwesend in einer Woche = mindestens 4 von 7 Tagen fehlen (`ABSENT_DAYS_PER_WEEK` in `logic.js`). Dann übernimmt
+  die andere Person ohne Wechsel; danach ist dran, wer in der letzten Woche mit Zuständigkeit nicht dran war.
+  Beide weg = „Plan ruht“, Fristen laufen weiter.
+- Abgeschlossene Wochen werden festgeschrieben (`week_assignments`); spätere Abwesenheiten ändern nur laufende und
+  künftige Wochen. Ein neuer Startmontag setzt die Festschreibung ab diesem Datum zurück.
+- Erledigungen sind ein Protokoll; Rückgängig löscht die letzte, dann gilt die vorherige. Erledigen hebt eine
+  Verschiebung auf. Kein Erledigt-Datum in der Zukunft.
+
+## Annahmen (Stand 2026-12-03; offen sind noch A5, A7, A8)
+
+- **A1** (bestätigt) Übergreifende Bauteile (Fenster, Böden, Türen …) gelten einmal für „Ganze Wohnung“, nicht je Raum.
+- **A2** (bestätigt, angepasst) Im Wohnzimmer gibt es keine Vorhänge: „Vorhänge waschen“ nur Schlafzimmer, „Polster
+  saugen“ nur Wohnen, zusätzlich „Matratze und Rahmen saugen“ im Schlafzimmer.
+- **A3** (bestätigt, angepasst) Die Startdaten haben sinnvolle Start-Turnusse (Tabelle unten); Kai passt sie in der
+  App an.
+- **A4** (bestätigt) Nach einer Abwesenheit ist die zurückgekehrte Person als Nächste dran.
+- **A5** Eine Woche zählt ab vier fehlenden Tagen als abwesend.
+- **A6** (bestätigt) Sind beide weg, laufen die Fristen weiter.
+- **A7** Erledigungen als Protokoll, sichtbar nur die letzte.
+- **A8** Das Repo ist öffentlich (GitHub Free).
+
+Weitere Annahmen aus der Umsetzung:
+
+- **A16** (bestätigt) Startmontag = Montag der laufenden Woche beim ersten SQL-Lauf, Startperson Kai.
+- **A17** (bestätigt) Neues Repo `hausputz`, App-URL `https://signbotsgitti.github.io/hausputz/`.
+
+- **A9** (bestätigt) Die Zuständigkeit wird allgemein für N aktive Personen berechnet: dran ist die anwesende Person, deren letzte
+  Zuständigkeit am längsten zurückliegt. Für zwei Personen ergibt das genau die Regel aus dem Auftrag.
+- **A10** (bestätigt) „Offen seit“ zeigt das ursprüngliche Fälligkeitsdatum.
+- **A11** (bestätigt) Verschieben ist nur für Bauteile möglich, die diese Woche fällig sind; „verschoben bis“ = nächster Montag.
+  Der Zähler „n× verschoben“ bleibt auch nach dem Erledigen als Hinweis erhalten.
+- **A12** (bestätigt) Die App rechnet mit dem Gerätedatum in Europe/Berlin; die Datenbank prüft nur „nicht in der Zukunft“.
+- **A13** (bestätigt) Deaktivierte Personen werden nicht mehr eingeplant; ihre Erledigungen bleiben sichtbar. Sich selbst kann man
+  nicht deaktivieren.
+- **A14** (bestätigt) Abgeschlossene Wochen schreibt die App beim Laden fest (Funktion `api_freeze_weeks`); beide Geräte kommen
+  zum selben Ergebnis, bereits festgeschriebene Wochen werden nie überschrieben.
+- **A15** (bestätigt) Schriften (Limelight, Josefin Sans) kommen von Google Fonts und werden vom Service Worker gecacht; ohne Netz
+  beim allerersten Start greifen Systemschriften.
+
+## Startdaten
+
+| Raum | Bauteil | Start-Turnus |
+|---|---|---|
+| Ganze Wohnung | Staubwischen · Böden saugen | 1 Woche |
+| Ganze Wohnung | Böden wischen | 2 Wochen |
+| Ganze Wohnung | Fensterbänke und Fensterrahmen · Fronten reinigen · Türen und Türgriffe · Lichtschalter · Spinnweben an der Decke | 4 Wochen |
+| Ganze Wohnung | Fenster · Sockelleisten · Heizkörper · Lampen | 3 Monate |
+| Wohnen | Polster saugen | 4 Wochen |
+| Schlafzimmer | Matratze und Rahmen saugen | 3 Monate |
+| Schlafzimmer | Vorhänge waschen | 6 Monate |
+| Badezimmer | Abflüsse reinigen | 4 Wochen |
+| WC | Spiegel | 1 Woche |
+| Küche | Müll runterbringen | 3 Tage |
+| Küche | Mülleimer | 2 Wochen |
+| Küche | Kühlschrank innen | 4 Wochen |
+| Küche | Schränke innen | 6 Monate |
+| Balkon | Möbel reinigen | 4 Wochen |
+| Balkon | Boden überarbeiten | 3 Monate |
+
+Diele, Büro und Flur haben noch keine eigenen Bauteile.
+
+## Struktur
+
+```
+public/                 PWA (index.html, app.js, styles.css, sw.js, manifest, icons)
+public/config.js        Project URL + Publishable Key (öffentlich)
+public/lib/logic.js     Rechenlogik (rein, getestet)
+supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Supabase SQL-Editor ausführen)
+scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
+scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo)
+test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API)
+.github/workflows/      pages.yml (Tests + Deployment), keepalive.yml (Supabase wachhalten)
+```
+
+## API (RPC, erster Parameter immer `p_token`)
+
+| Funktion | Parameter | Zweck |
+|---|---|---|
+| `api_state` | – | Gesamtstand: Personen, Räume, Bauteile, Erledigungen, Abwesenheiten, Einstellungen, festgeschriebene Wochen |
+| `api_complete` | `p_item_id`, `p_done_on?`, `p_person_id?` | erledigt (Standard: heute, ich); hebt Verschiebung auf |
+| `api_edit_completion` | `p_id`, `p_done_on`, `p_person_id` | Erledigung ändern |
+| `api_undo_completion` | `p_item_id` | letzte Erledigung löschen |
+| `api_postpone` | `p_item_id`, `p_until` (Montag oder null) | verschieben / zurücknehmen |
+| `api_save_item` | `p_id?`, `p_name`, `p_room_id`, `p_turnus_n?`, `p_turnus_unit?`, `p_archived?`, `p_last_done_on?`, `p_last_person_id?` | Bauteil anlegen/ändern/archivieren |
+| `api_save_room` | `p_id?`, `p_name` | Raum anlegen/umbenennen |
+| `api_save_absence` / `api_delete_absence` | `p_id?`, `p_person_id`, `p_from`, `p_to` / `p_id` | Abwesenheiten |
+| `api_invite` | `p_name` | Person anlegen, Token zurück |
+| `api_person_action` | `p_id`, `p_action` regenerate/deactivate/activate/rename, `p_name?` | Personen verwalten |
+| `api_save_settings` | `p_start_monday`, `p_start_person_id` | Wochenwechsel |
+| `api_freeze_weeks` | `p_weeks` JSON | abgeschlossene Wochen festschreiben |
+| `api_ping` | (kein Token) | Wachhalten |
+
+Fehlercodes: PT400 Eingabe, PT401 Link ungültig, PT403 deaktiviert, PT404 unbekannt, PT409 Konflikt.

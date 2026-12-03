@@ -1,0 +1,15 @@
+{
+  "name": "hausputz",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Putzplan-PWA für Kai und Christina: Wochenplan, Fälligkeiten, Fairness (Supabase + GitHub Pages)",
+  "scripts": {
+    "test": "node --test",
+    "dev": "node scripts/dev-server.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.11"
+  }
+}
