@@ -44,7 +44,7 @@ Jetzt gilt die README des neuen Repos, Abschnitt „Übergabe: Schritt für Schr
 1. Supabase-Projekt anlegen, `supabase/2026-12-03-schema.sql` ausführen
 2. `public/config.js` mit Project URL und Publishable Key füllen (direkt auf GitHub bearbeitbar)
 3. Settings → Pages → Source „GitHub Actions“; der erste Push deployt automatisch
-4. Secrets `SUPABASE_URL` und `SUPABASE_ANON_KEY` anlegen, Workflow „Supabase wachhalten“ einmal von Hand starten
+4. Workflow „Supabase wachhalten“ einmal von Hand starten (keine Secrets nötig)
 5. Kais Token per SQL holen, Link öffnen, Christina in der App einladen
 6. Auf dem iPhone „Zum Home-Bildschirm“ und die Anmeldung prüfen
 

@@ -61,12 +61,10 @@ Kosten: 0 €. Alles läuft im Browser.
 
 ### 4. Wachhalte-Workflow einrichten
 Supabase pausiert kostenlose Projekte nach 7 Tagen ohne Datenbankaktivität. `.github/workflows/keepalive.yml` ruft
-täglich die harmlose Funktion `api_ping` dreimal auf.
-1. Repo → „Settings“ → „Secrets and variables“ → „Actions“ → „New repository secret“:
-   - `SUPABASE_URL` = Project URL
-   - `SUPABASE_ANON_KEY` = Publishable key (ist öffentlich, als Secret nur der Ordnung halber)
-2. „Actions“ → „Supabase wachhalten“ → „Run workflow“ zum Testen; der Lauf muss grün sein.
-3. **60-Tage-Falle:** GitHub schaltet Zeitplan-Workflows in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität ab.
+täglich die harmlose Funktion `api_ping` dreimal auf. URL und Key liest er aus `public/config.js`; Secrets sind
+nicht nötig.
+1. „Actions“ → „Supabase wachhalten“ → „Run workflow“ zum Testen; der Lauf muss grün sein.
+2. **60-Tage-Falle:** GitHub schaltet Zeitplan-Workflows in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität ab.
    Der Workflow schreibt deshalb am 1. jedes Monats einen Zeitstempel nach `.github/keepalive/last-run.txt` (ein
    kleiner Commit = Aktivität). Sollte er trotzdem einmal abgeschaltet sein: „Actions“ → „Supabase wachhalten“ →
    gelber Hinweis „This scheduled workflow is disabled“ → **Enable workflow**.
