@@ -53,7 +53,8 @@ Kosten: 0 €. Alles läuft im Browser.
    ```
 
 ### 3. GitHub Pages aktivieren
-1. Repo auf GitHub → „Settings“ → „Pages“ → „Source“: **GitHub Actions**.
+1. Der Workflow legt die Pages-Site beim ersten Lauf selbst an (`enablement: true`). Kontrolle: Repo → „Settings“ →
+   „Pages“ → „Source“ muss **GitHub Actions** sein; falls nicht, dort umstellen.
 2. Der Workflow `.github/workflows/pages.yml` läuft bei jedem Push auf `main`: erst `npm test`, dann Deployment von
    `public/`. URL: `https://<github-name>.github.io/hausputz/`.
 3. **GitHub Free:** Pages gibt es nur für öffentliche Repos. Das Repo enthält deshalb nichts Geheimes: nur
