@@ -1,6 +1,8 @@
 // Lokaler Dev-Server ohne Supabase: statische Dateien aus public/ + RPC-Endpunkte wie PostgREST auf PGlite.
 // Start: node scripts/dev-server.mjs [port]   -> Link mit Token steht in der Konsole.
 // Optional: DEV_TODAY=2026-12-16 setzt das Datum der Datenbank (app_today) für Tests.
+//           DEV_SCHEMA=test/fixtures/2026-12-03-schema-stand1.sql startet mit einem anderen (älteren) Schema.
+//           DEV_SQL=datei.sql lädt danach zusätzliches SQL (z. B. Testdaten).
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
@@ -12,7 +14,7 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "application/javascri
 
 const db = new PGlite();
 await db.exec("do $$ begin if not exists (select 1 from pg_roles where rolname='anon') then create role anon nologin; end if; if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if; end $$;");
-await db.exec(readFileSync(new URL("../supabase/2026-12-03-schema.sql", import.meta.url), "utf8"));
+await db.exec(readFileSync(process.env.DEV_SCHEMA ?? new URL("../supabase/2026-12-03-schema.sql", import.meta.url), "utf8"));
 if (process.env.DEV_TODAY) {
   await db.exec(`create or replace function public.app_today() returns date language sql stable as $$ select date '${process.env.DEV_TODAY}' $$;`);
   console.log(`Datenbank-Datum: ${process.env.DEV_TODAY}`);

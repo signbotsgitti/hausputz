@@ -1,6 +1,8 @@
 -- =====================================================================
 -- Hausputz – Supabase: Schema + API als SQL-Funktionen (RPC)
--- Komplett im Supabase SQL-Editor ausführen. Idempotent (mehrfach ausführbar).
+-- Komplett im Supabase SQL-Editor ausführen. Idempotent (mehrfach ausführbar): Ein erneuter Lauf auf einer
+-- bestehenden Datenbank ist zugleich das Update (neue Spalten, Indizes und Funktionen; Daten bleiben erhalten).
+-- Stand 2 (2026-12-05): Anleitung je Bauteil, Schutz vor doppelten Bauteilen (siehe Abschnitt "Update").
 -- Zugriff ausschließlich über api_*-Funktionen (security definer) mit persönlichem
 -- Token; alle Tabellen sind per Row Level Security ohne Policies gesperrt.
 -- Tagesangaben sind reine Daten (date), keine Zeitstempel.
@@ -72,6 +74,43 @@ create table if not exists public.week_assignments (
   frozen_at   timestamptz not null default now()
 );
 
+-- ---------------------------------------------------------------------
+-- Update auf Stand 2 (läuft auch auf einer frischen Datenbank ohne Wirkung durch)
+-- ---------------------------------------------------------------------
+-- Anleitung je Bauteil: freier Text, wie die Arbeit zu tun ist (Zeilenumbrüche bleiben erhalten).
+alter table public.items add column if not exists instructions text
+  check (instructions is null or char_length(instructions) <= 4000);
+
+-- Doppelte Bauteile zusammenführen: gleicher Raum, gleicher Name (Groß-/Kleinschreibung egal), nicht archiviert.
+-- Es bleibt jeweils der älteste Eintrag. Die Erledigungen der Kopien wandern zu ihm; fehlt ihm Turnus oder
+-- Anleitung, übernimmt er sie von einer Kopie. Danach werden die Kopien gelöscht. Sobald der Index darunter
+-- steht, können keine neuen Duplikate entstehen; bei späteren Läufen findet dieser Block nichts mehr.
+do $$
+declare g record; d record;
+begin
+  for g in
+    select min(id) as keep_id, array_agg(id) as ids
+    from public.items where not archived
+    group by room_id, lower(name) having count(*) > 1
+  loop
+    for d in select * from public.items where id = any(g.ids) and id <> g.keep_id order by id loop
+      update public.items k set
+        turnus_n        = case when k.turnus_n is null then d.turnus_n else k.turnus_n end,
+        turnus_unit     = case when k.turnus_n is null then d.turnus_unit else k.turnus_unit end,
+        instructions    = coalesce(k.instructions, d.instructions),
+        postponed_until = greatest(k.postponed_until, d.postponed_until),
+        postpone_count  = greatest(k.postpone_count, d.postpone_count)
+      where k.id = g.keep_id;
+      update public.completions set item_id = g.keep_id where item_id = d.id;
+      delete from public.items where id = d.id;
+    end loop;
+  end loop;
+end $$;
+
+-- Ein Bauteilname darf je Raum nur einmal aktiv vorkommen (archivierte zählen nicht). Das ist die harte Sperre
+-- gegen Duplikate, egal wodurch ein zweites Anlegen ausgelöst wird (Mehrfachtipp, Wiederholung nach Funkloch).
+create unique index if not exists items_room_name_once on public.items (room_id, lower(name)) where not archived;
+
 alter table public.persons          enable row level security;
 alter table public.rooms            enable row level security;
 alter table public.items            enable row level security;
@@ -125,6 +164,7 @@ end $$;
 create or replace function public.app_state(me public.persons) returns jsonb
 language sql stable as $$
   select jsonb_build_object(
+    'schema', 2,   -- Stand der Datenbank; die App blendet Funktionen danach ein
     'today', public.app_today(),
     'me', jsonb_build_object('id', me.id, 'name', me.name),
     'persons', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'active', p.active, 'sort', p.sort) order by p.sort, p.id)
@@ -133,7 +173,8 @@ language sql stable as $$
                        from public.rooms r), '[]'::jsonb),
     'items', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'room_id', i.room_id,
                          'turnus', case when i.turnus_n is null then null else jsonb_build_object('n', i.turnus_n, 'unit', i.turnus_unit) end,
-                         'archived', i.archived, 'postponed_until', i.postponed_until, 'postpone_count', i.postpone_count, 'sort', i.sort)
+                         'archived', i.archived, 'postponed_until', i.postponed_until, 'postpone_count', i.postpone_count, 'sort', i.sort,
+                         'instructions', i.instructions)
                          order by i.sort, i.id) from public.items i), '[]'::jsonb),
     'completions', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'item_id', c.item_id, 'person_id', c.person_id, 'done_on', c.done_on, 'created_at', c.created_at)
                              order by c.done_on, c.id) from public.completions c), '[]'::jsonb),
@@ -156,6 +197,7 @@ begin
 end $$;
 
 -- Erledigen: Standard heute durch mich; Datum und Person dürfen abweichen (nie in der Zukunft).
+-- Dieselbe Erledigung (Bauteil, Person, Tag) wird nur einmal eingetragen, auch wenn der Aufruf doppelt ankommt.
 create or replace function public.api_complete(p_token text, p_item_id bigint, p_done_on date default null, p_person_id bigint default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -166,7 +208,9 @@ begin
   perform public.app_check_date(d, 'Datum');
   perform public.app_check_person(who);
   if not exists (select 1 from public.items where id = p_item_id) then raise exception 'Bauteil unbekannt' using errcode = 'PT404'; end if;
-  insert into public.completions (item_id, person_id, done_on) values (p_item_id, who, d);
+  if not exists (select 1 from public.completions where item_id = p_item_id and person_id = who and done_on = d) then
+    insert into public.completions (item_id, person_id, done_on) values (p_item_id, who, d);
+  end if;
   update public.items set postponed_until = null where id = p_item_id;   -- Erledigen hebt eine Verschiebung auf
   return public.app_state(me);
 end $$;
@@ -211,6 +255,7 @@ begin
 end $$;
 
 -- Bauteil anlegen (p_id null) oder bearbeiten. Turnus darf leer sein. Beim Anlegen optional "zuletzt erledigt am"/"von".
+-- Gibt es den Namen im Raum schon (aktiv), lehnt der Index items_room_name_once ab: PT409 statt eines Duplikats.
 create or replace function public.api_save_item(p_token text, p_id bigint, p_name text, p_room_id bigint,
                                                 p_turnus_n int default null, p_turnus_unit text default null,
                                                 p_archived boolean default false,
@@ -240,6 +285,21 @@ begin
     where id = p_id;
     if not found then raise exception 'Bauteil unbekannt' using errcode = 'PT404'; end if;
   end if;
+  return public.app_state(me);
+exception when unique_violation then
+  raise exception 'Dieses Bauteil gibt es in diesem Raum schon' using errcode = 'PT409';
+end $$;
+
+-- Anleitung eines Bauteils speichern; leerer Text entfernt sie. Zeilenumbrüche bleiben erhalten.
+create or replace function public.api_save_instructions(p_token text, p_item_id bigint, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  me public.persons := public.app_me(p_token);
+  t text := nullif(btrim(replace(replace(coalesce(p_text, ''), E'\r\n', E'\n'), E'\r', E'\n'), E' \t\n'), '');
+begin
+  if char_length(t) > 4000 then raise exception 'Anleitung ist zu lang (höchstens 4000 Zeichen)' using errcode = 'PT400'; end if;
+  update public.items set instructions = t where id = p_item_id;
+  if not found then raise exception 'Bauteil unbekannt' using errcode = 'PT404'; end if;
   return public.app_state(me);
 end $$;
 
@@ -370,6 +430,7 @@ grant execute on function
   public.api_state(text), public.api_complete(text, bigint, date, bigint), public.api_edit_completion(text, bigint, date, bigint),
   public.api_undo_completion(text, bigint), public.api_postpone(text, bigint, date),
   public.api_save_item(text, bigint, text, bigint, int, text, boolean, date, bigint), public.api_save_room(text, bigint, text),
+  public.api_save_instructions(text, bigint, text),
   public.api_save_absence(text, bigint, bigint, date, date), public.api_delete_absence(text, bigint),
   public.api_invite(text, text), public.api_person_action(text, bigint, text, text), public.api_save_settings(text, date, bigint),
   public.api_freeze_weeks(text, jsonb), public.api_ping()
@@ -411,6 +472,9 @@ begin
   monday := public.app_today() - (extract(isodow from public.app_today())::int - 1);
   insert into public.settings (id, start_monday, start_person_id) values (1, monday, kai);
 end $$;
+
+-- Supabase-Schnittstelle (PostgREST) die neuen Funktionen sofort bekannt machen
+notify pgrst, 'reload schema';
 
 -- Kais persönlichen Link abrufen (Token nie ins Repo!):
 --   select name, token from public.persons;

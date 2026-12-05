@@ -3,10 +3,12 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import {
   TURNUS_PRESETS, UNITS, addDays, weekOf, nextWeekOf, fmtDe, fmtWeek, turnusLabel, hasTurnus, isIsoDate,
   thisWeekList, nextWeekList, doneThisWeek, overview, groupByRoom, assigneeForWeek, weeksToFreeze, lastCompletion,
-  isAbsentInWeek,
+  isAbsentInWeek, duplicateOf,
 } from "./lib/logic.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
+const RPC_TIMEOUT_MS = 20000; // hängende Anfragen (z. B. nach dem Aufwecken des iPhones) abbrechen
+const GUIDE_MAX = 4000;       // Zeichen je Anleitung (wie in der Datenbank)
 const $ = (sel, root = document) => root.querySelector(sel);
 const LS = {
   get: (k, d = null) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -29,7 +31,7 @@ if (token && url.searchParams.get("u") !== token) {
 // ---------- Zustand ----------
 const S = {
   state: LS.get("cache:state"), stateAt: LS.get("cache:stateAt"),
-  tab: LS.get("tab", "week"), showArchived: false, online: navigator.onLine, loading: false, error: null,
+  tab: LS.get("tab", "week"), showArchived: false, online: navigator.onLine, error: null,
 };
 
 /** Heutiges Datum in Europe/Berlin als "YYYY-MM-DD" (unabhängig von der Gerätezeitzone). */
@@ -39,18 +41,23 @@ function today() {
 
 // ---------- API ----------
 async function rpc(fn, params = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
-    body: JSON.stringify(params),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const e = new Error(body.message ?? `Fehler ${res.status}`);
-    e.status = res.status; e.code = body.code;
-    throw e;
-  }
-  return body;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), RPC_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+      body: JSON.stringify(params),
+      signal: ctl.signal,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const e = new Error(body.message ?? `Fehler ${res.status}`);
+      e.status = res.status; e.code = body.code;
+      throw e;
+    }
+    return body;
+  } finally { clearTimeout(timer); }
 }
 
 function setState(state) {
@@ -58,9 +65,13 @@ function setState(state) {
   LS.set("cache:state", state); LS.set("cache:stateAt", S.stateAt);
 }
 
-async function refreshState() {
-  if (!token || S.loading) return;
-  S.loading = true;
+let refreshing = null; // laufendes Neuladen; weitere Aufrufe warten auf dasselbe Ergebnis
+function refreshState() {
+  if (!token) return Promise.resolve();
+  refreshing ??= loadState().finally(() => { refreshing = null; });
+  return refreshing;
+}
+async function loadState() {
   try {
     const st = await rpc("api_state", { p_token: token });
     setState(st); S.online = true;
@@ -70,24 +81,61 @@ async function refreshState() {
     if (err.status === 401 || err.status === 403) { S.error = err.message; S.state = null; }
     else S.online = false;
     render();
-  } finally { S.loading = false; }
+  }
 }
 
-/** Aktion ausführen: nur online; Ergebnis ist immer der neue Gesamtstand. */
-async function act(fn, params, okMsg) {
-  if (!navigator.onLine || !S.online) { toast("Offline – Änderungen sind nur online möglich."); return false; }
+// Solange eine Aktion läuft, löst kein weiterer Tipp eine zweite aus. Ohne diese Sperre hat jedes erneute
+// Tippen auf "Speichern" (oder Enter plus Tipp) während einer langsamen Anfrage ein weiteres Bauteil angelegt.
+let busy = false;
+function setBusy(on) { busy = on; document.documentElement.classList.toggle("busy", on); }
+
+/** Meldung dort zeigen, wo man gerade hinsieht: im offenen Formular, sonst als Toast. */
+function report(form, msg) {
+  if (form?.isConnected && form.querySelector("[data-error]")) showError(form, msg);
+  else toast(msg);
+}
+
+function errorText(err) {
+  if (err.code === "PGRST202") return "Die Datenbank ist noch nicht auf dem neuen Stand (SQL-Update in Supabase ausführen).";
+  return err.message;
+}
+
+/** Aktion ausführen: nur online, nie zwei gleichzeitig; Ergebnis ist immer der neue Gesamtstand. */
+async function act(fn, params, okMsg, { form = null } = {}) {
+  if (busy) return false;
+  if (!navigator.onLine) { S.online = false; render(); report(form, "Offline – Änderungen sind nur online möglich."); return false; }
+  setBusy(true);
   try {
     const st = await rpc(fn, { p_token: token, ...params });
+    S.online = true;
     if (st && st.items) setState(st);
     render();
     if (okMsg) toast(okMsg);
     return st ?? true;
   } catch (err) {
     if (err.status === 401 || err.status === 403) { S.error = err.message; S.state = null; render(); }
-    else if (err.status && err.status < 500 && err.message) toast(err.message);
-    else { S.online = false; render(); toast("Keine Verbindung – bitte später erneut versuchen."); }
+    else if (err.status && err.status < 500 && err.message) {
+      report(form, errorText(err));
+      if (err.status === 409) refreshState(); // Konflikt: Der Stand hier war veraltet
+    } else {
+      // Unklar, ob die Anfrage noch angekommen ist. Erneut versuchen ist sicher: Die Datenbank legt nichts doppelt an.
+      S.online = false; render();
+      report(form, "Keine Verbindung. Bitte gleich noch einmal versuchen.");
+      refreshState();
+    }
     return false;
-  }
+  } finally { setBusy(false); }
+}
+
+/** Formular absenden: Knopf sperren und beschriften, Fehler im Formular zeigen. */
+async function submitForm(form, fn, params, okMsg) {
+  if (busy) return false;
+  const btn = form.querySelector('button[type="submit"]');
+  const label = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.textContent = "Speichert …"; }
+  showError(form, "");
+  try { return await act(fn, params, okMsg, { form }); }
+  finally { if (btn?.isConnected) { btn.disabled = false; btn.innerHTML = label; } }
 }
 
 /** Abgeschlossene Wochen festschreiben, damit spätere Abwesenheiten sie nicht mehr ändern. */
@@ -111,10 +159,27 @@ const roomName = (id) => S.state?.rooms.find((r) => r.id === id)?.name ?? "–";
 const isMe = (id) => S.state?.me?.id === id;
 const fmtTime = (ms) => new Date(ms).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+const canGuide = () => (S.state?.schema ?? 1) >= 2; // Anleitungen gibt es ab Datenbank-Stand 2
+
+// Offene Sheets in Öffnungsreihenfolge; das letzte liegt oben. Ein modales Sheet verdeckt alles außerhalb,
+// deshalb hängt der Toast immer im obersten offenen Sheet (sonst wäre jede Meldung unsichtbar).
+const sheetStack = [];
+function placeToast() {
+  const el = $("#toast");
+  const host = sheetStack.at(-1) ?? document.body;
+  if (el.parentNode !== host) host.appendChild(el);
+  el.classList.toggle("in-sheet", host !== document.body);
+}
+
 let toastTimer;
 function toast(msg) {
-  const el = $("#toast"); el.textContent = msg; el.hidden = false;
+  const el = $("#toast"); el.textContent = msg; placeToast(); el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+/** Kleiner Knopf in der Bauteil-Zeile, der die Anleitung öffnet (nur wenn eine eingetragen ist). */
+function guideChip(it) {
+  return canGuide() && it.instructions ? `<button type="button" class="flag guide" data-guide="${it.id}"><svg><use href="#i-guide"/></svg>Anleitung</button>` : "";
 }
 
 function lastText(last) {
@@ -192,7 +257,7 @@ function rowHtml(r, list) {
   }
   return `<div class="row ${cls}" data-item="${it.id}">
     <span class="bar"></span>
-    <div class="body"><div class="name">${esc(it.name)}</div><div class="meta">${lastText(r.last)} · fällig ${fmtDe(r.due)}</div>${flags.join("")}</div>
+    <div class="body"><div class="name">${esc(it.name)}</div><div class="meta">${lastText(r.last)} · fällig ${fmtDe(r.due)}</div>${flags.join("")}${guideChip(it)}</div>
     <div class="act"><button type="button" class="check" data-complete="${it.id}" aria-label="Erledigt"><svg><use href="#i-check"/></svg></button></div>
     ${hint}
   </div>`;
@@ -211,7 +276,7 @@ function renderNext() {
     ? groups.map((g) => `<h3 class="section-title"><span>${esc(g.room.name)}</span></h3><div class="rows">${g.rows.map((r) => `
       <div class="row ${r.postponed ? "postponed" : ""}" data-item="${r.item.id}">
         <span class="bar"></span>
-        <div class="body"><div class="name">${esc(r.item.name)}</div><div class="meta">${lastText(r.last)} · fällig ${fmtDe(r.due)}</div>${r.postponed ? '<span class="flag gold">verschoben</span>' : ""}</div>
+        <div class="body"><div class="name">${esc(r.item.name)}</div><div class="meta">${lastText(r.last)} · fällig ${fmtDe(r.due)}</div>${r.postponed ? '<span class="flag gold">verschoben</span>' : ""}${guideChip(r.item)}</div>
         <div class="act">${r.postponed ? `<button type="button" class="btn small" data-unpostpone="${r.item.id}">Doch diese Woche</button>` : ""}</div>
       </div>`).join("")}</div>`).join("")
     : `<div class="empty"><div class="big">Frei</div>Nächste Woche ist bisher nichts fällig.</div>`;
@@ -239,7 +304,7 @@ function itemRowHtml(r) {
   if (r.postponed) flag += '<span class="flag gold">verschoben</span>';
   return `<div class="row ${cls}" data-item="${it.id}">
     <span class="bar"></span>
-    <div class="body"><div class="name">${esc(it.name)}</div><div class="meta">${hasTurnus(it.turnus) ? turnusLabel(it.turnus) : "kein Turnus"} · ${lastText(r.last)}</div>${flag}</div>
+    <div class="body"><div class="name">${esc(it.name)}</div><div class="meta">${hasTurnus(it.turnus) ? turnusLabel(it.turnus) : "kein Turnus"} · ${lastText(r.last)}</div>${flag}${guideChip(it)}</div>
     <div class="act"><button type="button" class="check" data-complete="${it.id}" aria-label="Erledigt" ${it.archived ? "disabled" : ""}><svg><use href="#i-check"/></svg></button></div>
   </div>`;
 }
@@ -249,11 +314,19 @@ function openSheet(id, html) {
   const dlg = $(id);
   const body = dlg.querySelector(".sheet-body");
   body.innerHTML = html;
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) { dlg.showModal(); sheetStack.push(dlg); placeToast(); }
   body.scrollTop = 0;
   return dlg;
 }
-function closeSheet(id) { const d = $(id); if (d.open) d.close(); }
+/** Sheet schließen; ein gerade gezeigter Toast wandert vorher ins nächste offene Sheet bzw. auf die Seite. */
+function closeDialog(dlg) {
+  const i = sheetStack.indexOf(dlg);
+  if (i >= 0) { sheetStack.splice(i, 1); placeToast(); }
+  if (dlg.open) dlg.close();
+}
+function closeSheet(id) { closeDialog($(id)); }
+// Sicherheitsnetz für Schließen ohne closeDialog (z. B. Escape-Taste)
+document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement) closeDialog(e.target); }, true);
 const head = (title) => `<div class="sheet-head"><h2>${esc(title)}</h2><button type="button" class="x" data-close aria-label="Schließen"><svg><use href="#i-close"/></svg></button></div>`;
 const personOptions = (sel, onlyActive = false) => S.state.persons.filter((p) => !onlyActive || p.active).map((p) => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("");
 
@@ -266,18 +339,40 @@ function openItemSheet(itemId) {
   const next = nextWeekOf(t);
   const status = it.archived ? "archiviert" : r.status === "kein_turnus" ? "Turnus fehlt" : r.status === "faellig" ? `fällig ${fmtDe(r.due, { year: true })}${r.openSince ? " (offen seit " + fmtDe(r.openSince, { weekday: false }) + ")" : ""}` : `erledigt, nächste Fälligkeit ${fmtDe(r.due, { year: true })}`;
   const canPostpone = r.status === "faellig" && r.due <= week.end && !it.archived;
+  const guideBtn = !canGuide() ? "" : it.instructions
+    ? `<button type="button" class="btn" data-guide="${it.id}"><svg><use href="#i-guide"/></svg>Anleitung ansehen</button>`
+    : `<button type="button" class="btn ghost" data-guide="${it.id}"><svg><use href="#i-guide"/></svg>Anleitung hinzufügen</button>`;
   openSheet("#dlg-item", `${head(it.name)}
     <div class="info">${esc(roomName(it.room_id))} · ${turnusLabel(it.turnus)}<br>${lastText(r.last)}<br><b>${status}</b>${it.postpone_count ? `<br>schon ${it.postpone_count}× verschoben` : ""}</div>
     <div class="actions">
       ${it.archived ? "" : `<button type="button" class="btn primary" data-complete="${it.id}"><svg><use href="#i-check"/></svg>Heute erledigt (${esc(S.state.me.name)})</button>
       <button type="button" class="btn" data-complete-custom="${it.id}">Anderes Datum / andere Person</button>`}
+      ${it.instructions ? guideBtn : ""}
       ${canPostpone ? (r.postponed ? `<button type="button" class="btn" data-unpostpone="${it.id}"><svg><use href="#i-undo"/></svg>Verschiebung zurücknehmen</button>` : `<button type="button" class="btn" data-postpone="${it.id}">Auf nächste Woche schieben</button>`) : ""}
       <div class="pair">
         <button type="button" class="btn ghost" data-edit-completion="${it.id}" ${r.last ? "" : "disabled"}><svg><use href="#i-edit"/></svg>Letzte ändern</button>
         <button type="button" class="btn ghost" data-undo="${it.id}" ${r.last ? "" : "disabled"}><svg><use href="#i-undo"/></svg>Rückgängig</button>
       </div>
+      ${it.instructions ? "" : guideBtn}
       <button type="button" class="btn ghost" data-edit-item="${it.id}">Bauteil bearbeiten</button>
     </div>`);
+}
+
+/** Anleitung eines Bauteils: lesen, oder (edit bzw. noch leer) eintragen und ändern. */
+function openGuide(itemId, edit = false) {
+  const it = S.state.items.find((i) => i.id === itemId);
+  if (!it || !canGuide()) return;
+  const text = it.instructions ?? "";
+  const editing = edit || !text;
+  openSheet("#dlg-guide", `${head("Anleitung")}
+    <div class="info"><b>${esc(it.name)}</b> · ${esc(roomName(it.room_id))}</div>
+    <input type="hidden" name="item_id" value="${it.id}">
+    ${editing ? `<label class="field"><span>So wird es gemacht</span><textarea name="text" rows="9" maxlength="${GUIDE_MAX}" placeholder="z. B. womit, in welcher Reihenfolge, worauf achten">${esc(text)}</textarea></label>
+    <p class="muted small">${text ? "Leer speichern entfernt die Anleitung." : "Die Anleitung steht danach für alle beim Bauteil."}</p>
+    <div class="error" data-error></div>
+    <div class="actions"><button type="submit" class="btn primary">Speichern</button>${text ? `<button type="button" class="btn ghost" data-guide="${it.id}">Abbrechen</button>` : ""}</div>`
+    : `<div class="guide-text">${esc(text)}</div>
+    <div class="actions"><button type="button" class="btn" data-guide-edit="${it.id}"><svg><use href="#i-edit"/></svg>Bearbeiten</button><button type="button" class="btn ghost" data-close>Schließen</button></div>`}`);
 }
 
 function openEditItem(itemId) {
@@ -364,7 +459,7 @@ function openSettings() {
       <div class="actions"><button type="submit" class="btn primary">Speichern</button></div>
     </form>
 
-    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a></p>`);
+    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a>${canGuide() ? "" : "<br>Datenbank-Update steht noch aus: Anleitungen und die Sperre gegen doppelte Bauteile in der Datenbank fehlen bis dahin."}</p>`);
 }
 
 function openAbsence(absId) {
@@ -448,16 +543,16 @@ function showError(form, msg) { const el = form.querySelector("[data-error]"); i
 
 // ---------- Ereignisse ----------
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-complete],[data-complete-custom],[data-postpone],[data-unpostpone],[data-undo],[data-edit-completion],[data-edit-item],[data-item],[data-completion],[data-room],[data-close],[data-absence],[data-regenerate],[data-person-active],[data-invite],[data-my-link],[data-share],[data-copy],[data-archive],[data-turnus],[data-delete-absence],[data-reload]");
+  const el = e.target.closest("[data-tab],[data-complete],[data-complete-custom],[data-postpone],[data-unpostpone],[data-undo],[data-edit-completion],[data-edit-item],[data-guide],[data-guide-edit],[data-item],[data-completion],[data-room],[data-close],[data-absence],[data-regenerate],[data-person-active],[data-invite],[data-my-link],[data-share],[data-copy],[data-archive],[data-turnus],[data-delete-absence],[data-reload]");
   if (!el) {
     // Tipp auf den Hintergrund eines Sheets schließt es
-    if (e.target instanceof HTMLDialogElement) e.target.close();
+    if (e.target instanceof HTMLDialogElement) closeDialog(e.target);
     return;
   }
   const d = el.dataset;
   const num = (v) => Number(v);
   if (d.tab) { S.tab = d.tab; LS.set("tab", S.tab); render(); return; }
-  if (d.close !== undefined) { el.closest("dialog").close(); return; }
+  if (d.close !== undefined) { closeDialog(el.closest("dialog")); return; }
   if (d.reload !== undefined) { e.preventDefault(); closeSheet("#dlg-settings"); await refreshState(); toast(S.online ? "Stand neu geladen." : "Keine Verbindung."); return; }
   if (d.complete) { await complete(num(d.complete)); return; }
   if (d.completeCustom) { openCompletion({ itemId: num(d.completeCustom) }); return; }
@@ -468,6 +563,8 @@ document.addEventListener("click", async (e) => {
   if (d.editItem) { openEditItem(num(d.editItem)); return; }
   if (d.completion) { openCompletion({ completionId: num(d.completion) }); return; }
   if (d.room) { openRoom(num(d.room)); return; }
+  if (d.guideEdit) { openGuide(num(d.guideEdit), true); return; }
+  if (d.guide) { openGuide(num(d.guide)); return; }
   if (d.item) { openItemSheet(num(d.item)); return; }
   if (d.absence) { openAbsence(d.absence === "new" ? null : num(d.absence)); return; }
   if (d.invite !== undefined) { openInvite(); return; }
@@ -524,15 +621,25 @@ $("#form-edit").addEventListener("submit", async (e) => {
   const n = v.turnus_n ? Number(v.turnus_n) : null;
   if (v.turnus_n && (!Number.isInteger(n) || n < 1)) return showError(f, "Turnus: Zahl ab 1 oder leer lassen.");
   if (v.last_done_on && !isIsoDate(v.last_done_on)) return showError(f, "Datum ungültig.");
-  const params = { p_id: v.id ? Number(v.id) : null, p_name: v.name, p_room_id: Number(v.room_id), p_turnus_n: n, p_turnus_unit: n ? v.turnus_unit : null };
-  if (!v.id) { params.p_last_done_on = v.last_done_on || null; params.p_last_person_id = v.last_done_on ? Number(v.last_person_id) : null; }
-  const ok = await act("api_save_item", params, "Gespeichert.");
-  if (ok) { closeSheet("#dlg-edit"); closeSheet("#dlg-item"); }
+  const id = v.id ? Number(v.id) : null;
+  const archived = id ? !!S.state.items.find((i) => i.id === id)?.archived : false; // Bearbeiten ändert den Archiv-Status nicht
+  const roomId = Number(v.room_id);
+  if (!archived && duplicateOf(S.state.items, { id, room_id: roomId, name: v.name })) return showError(f, "Dieses Bauteil gibt es in diesem Raum schon.");
+  const params = { p_id: id, p_name: v.name, p_room_id: roomId, p_turnus_n: n, p_turnus_unit: n ? v.turnus_unit : null, p_archived: archived };
+  if (!id) { params.p_last_done_on = v.last_done_on || null; params.p_last_person_id = v.last_done_on ? Number(v.last_person_id) : null; }
+  let saved = !!(await submitForm(f, "api_save_item", params, "Gespeichert."));
+  if (!saved && !id && !S.online) {
+    // Die Verbindung riss beim Anlegen ab: Die Anfrage kann trotzdem angekommen sein. Erst nachsehen.
+    await refreshState();
+    saved = S.online && !!S.state && !!duplicateOf(S.state.items, { room_id: roomId, name: v.name });
+    if (saved) toast("Gespeichert.");
+  }
+  if (saved) { closeSheet("#dlg-edit"); closeSheet("#dlg-item"); }
 });
 $("#form-room").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = formData(e.target);
-  const ok = await act("api_save_room", { p_id: v.id ? Number(v.id) : null, p_name: v.name }, "Gespeichert.");
+  const ok = await submitForm(e.target, "api_save_room", { p_id: v.id ? Number(v.id) : null, p_name: v.name }, "Gespeichert.");
   if (ok) closeSheet("#dlg-room");
 });
 $("#form-completion").addEventListener("submit", async (e) => {
@@ -540,22 +647,36 @@ $("#form-completion").addEventListener("submit", async (e) => {
   const f = e.target, v = formData(f);
   if (!isIsoDate(v.done_on) || v.done_on > today()) return showError(f, "Datum ungültig oder in der Zukunft.");
   const ok = v.completion_id
-    ? await act("api_edit_completion", { p_id: Number(v.completion_id), p_done_on: v.done_on, p_person_id: Number(v.person_id) }, "Erledigung geändert.")
-    : await act("api_complete", { p_item_id: Number(v.item_id), p_done_on: v.done_on, p_person_id: Number(v.person_id) }, "Erledigt eingetragen.");
+    ? await submitForm(f, "api_edit_completion", { p_id: Number(v.completion_id), p_done_on: v.done_on, p_person_id: Number(v.person_id) }, "Erledigung geändert.")
+    : await submitForm(f, "api_complete", { p_item_id: Number(v.item_id), p_done_on: v.done_on, p_person_id: Number(v.person_id) }, "Erledigt eingetragen.");
   if (ok) { closeSheet("#dlg-completion"); closeSheet("#dlg-item"); }
+});
+$("#form-guide").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, v = formData(f);
+  if (v.text === undefined) return; // Leseansicht hat kein Textfeld
+  const id = Number(v.item_id);
+  const text = v.text.trim();
+  const had = !!S.state.items.find((i) => i.id === id)?.instructions;
+  if (!text && !had) return closeSheet("#dlg-guide"); // nichts eingetragen, nichts zu speichern
+  if (text.length > GUIDE_MAX) return showError(f, `Höchstens ${GUIDE_MAX} Zeichen.`);
+  const ok = await submitForm(f, "api_save_instructions", { p_item_id: id, p_text: text }, text ? "Anleitung gespeichert." : "Anleitung entfernt.");
+  if (!ok) return;
+  if ($("#dlg-item").open) openItemSheet(id); // Knopf "Anleitung ansehen/hinzufügen" im Sheet darunter aktualisieren
+  if (text) openGuide(id); else closeSheet("#dlg-guide");
 });
 $("#form-absence").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target, v = formData(f);
   if (!isIsoDate(v.from_date) || !isIsoDate(v.to_date) || v.to_date < v.from_date) return showError(f, "„Bis“ muss am oder nach „Von“ liegen.");
-  const ok = await act("api_save_absence", { p_id: v.id ? Number(v.id) : null, p_person_id: Number(v.person_id), p_from: v.from_date, p_to: v.to_date }, "Abwesenheit gespeichert.");
+  const ok = await submitForm(f, "api_save_absence", { p_id: v.id ? Number(v.id) : null, p_person_id: Number(v.person_id), p_from: v.from_date, p_to: v.to_date }, "Abwesenheit gespeichert.");
   if (ok) { closeSheet("#dlg-absence"); openSettings(); }
 });
 $("#form-invite").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = e.target.querySelector("[name=name]");
   if (!input) return; // Link-Ansicht hat kein Namensfeld
-  const res = await act("api_invite", { p_name: input.value });
+  const res = await submitForm(e.target, "api_invite", { p_name: input.value });
   if (!res) return;
   await refreshState();
   openLink("Einladung", res.name, res.token);
@@ -567,7 +688,7 @@ document.addEventListener("submit", async (e) => {
   if (!isIsoDate(v.start_monday)) return showError(f, "Datum ungültig.");
   const dow = new Date(v.start_monday + "T00:00:00Z").getUTCDay();
   if (dow !== 1) return showError(f, `Das ist kein Montag. Nächster Montag: ${fmtDe(addDays(v.start_monday, (8 - dow) % 7 || 7), { year: true })}`);
-  const ok = await act("api_save_settings", { p_start_monday: v.start_monday, p_start_person_id: Number(v.start_person_id) }, "Wochenwechsel gespeichert.");
+  const ok = await submitForm(f, "api_save_settings", { p_start_monday: v.start_monday, p_start_person_id: Number(v.start_person_id) }, "Wochenwechsel gespeichert.");
   if (ok) closeSheet("#dlg-settings");
 });
 
