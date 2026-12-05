@@ -207,6 +207,15 @@ Weitere Annahmen aus der Umsetzung:
 
 ## Änderungen
 
+- **1.2.1 (2026-12-05):** Die App übernimmt neue Versionen von selbst. Bisher startete sie nach einer
+  Veröffentlichung oft mit dem alten Stand: Das iPhone setzt eine installierte App nur fort, statt sie neu zu laden,
+  und GitHub Pages lässt den Browser Dateien bis zu 10 Minuten weiterverwenden. Jetzt fragt die App beim Start und
+  bei jeder Rückkehr `version.json` ab und lädt sich bei einer Abweichung neu (nicht, solange ein Fenster offen ist
+  oder gespeichert wird; je Version höchstens einmal in 10 Minuten). Der Service Worker fragt App-Dateien bei jedem
+  Laden beim Server nach (`cache: "no-cache"`). „neu laden“ in den Einstellungen holt auch eine neue Version.
+  **Bei jeder Veröffentlichung** die Version an vier Stellen hochzählen: `package.json` (und `package-lock.json`),
+  `public/app.js`, `public/sw.js`, `public/version.json`; `test/version.test.mjs` prüft, dass sie übereinstimmen.
+
 - **1.2.0 (2026-12-05):** Mehrere Haushalte (z. B. München und Alcaufar) mit eigenem Bestand und einem gemeinsamen
   Wochenwechsel; zuständig ist, wer laut Aufenthalt da ist. Bauteil in einen anderen Raum kopieren, auch in einen
   anderen Haushalt. Braucht Datenbank-Stand 3; bis dahin läuft die App wie bisher und blendet beides aus.
@@ -250,6 +259,7 @@ Diele, Büro und Flur haben noch keine eigenen Bauteile.
 public/                 PWA (index.html, app.js, styles.css, sw.js, manifest, icons)
 public/config.js        Project URL + Publishable Key (öffentlich)
 public/lib/logic.js     Rechenlogik (rein, getestet)
+public/version.json     aktuelle Version; die App vergleicht sie mit ihrer eigenen und lädt sich bei Abweichung neu
 supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Supabase SQL-Editor ausführen)
 supabase/2026-12-05-update-stand2.sql   Update einer bestehenden Datenbank von Stand 1 auf Stand 2
 supabase/2026-12-05-update-stand3.sql   Update von Stand 2 auf Stand 3 (Haushalte, Bauteil kopieren)
