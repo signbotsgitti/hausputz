@@ -2,11 +2,11 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import {
   TURNUS_PRESETS, UNITS, addDays, weekOf, nextWeekOf, fmtDe, fmtWeek, turnusLabel, hasTurnus, isIsoDate,
-  thisWeekList, nextWeekList, doneThisWeek, overview, groupByRoom, assigneeForWeek, weeksToFreeze, lastCompletion,
-  isAbsentInWeek, duplicateOf,
+  thisWeekList, nextWeekList, doneThisWeek, overview, groupByRoom, weeksToFreeze, lastCompletion,
+  duplicateOf, normName, locationInWeek, presentIn,
 } from "./lib/logic.js";
 
-const VERSION = "1.1.1";
+const VERSION = "1.2.0";
 const RPC_TIMEOUT_MS = 20000; // hängende Anfragen (z. B. nach dem Aufwecken des iPhones) abbrechen
 const GUIDE_MAX = 4000;       // Zeichen je Anleitung (wie in der Datenbank)
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -29,9 +29,25 @@ if (token && url.searchParams.get("u") !== token) {
 }
 
 // ---------- Zustand ----------
+/**
+ * Stand vereinheitlichen: Vor Datenbank-Stand 3 gibt es keine Haushalte. Dann gilt ein einziger, stiller Haushalt
+ * (ID 0), damit der Rest der App immer gleich rechnet.
+ */
+function normalize(st) {
+  if (!st) return st;
+  if (st.households?.length) return { ...st, frozen_all: st.frozen_all ?? {} };
+  return {
+    ...st, households: [{ id: 0, name: "", sort: 0, is_default: true }],
+    rooms: (st.rooms ?? []).map((r) => ({ ...r, household_id: 0 })),
+    absences: (st.absences ?? []).map((a) => ({ ...a, household_id: null })),
+    frozen_all: { 0: st.frozen ?? {} },
+  };
+}
+
 const S = {
-  state: LS.get("cache:state"), stateAt: LS.get("cache:stateAt"),
+  state: normalize(LS.get("cache:state")), stateAt: LS.get("cache:stateAt"),
   tab: LS.get("tab", "week"), showArchived: false, online: navigator.onLine, error: null,
+  hid: null, // gewählter Haushalt, wird bei jedem Rendern bestimmt (siehe currentHousehold)
 };
 
 /** Heutiges Datum in Europe/Berlin als "YYYY-MM-DD" (unabhängig von der Gerätezeitzone). */
@@ -61,7 +77,7 @@ async function rpc(fn, params = {}) {
 }
 
 function setState(state) {
-  S.state = state; S.stateAt = Date.now(); S.error = null;
+  S.state = normalize(state); S.stateAt = Date.now(); S.error = null;
   LS.set("cache:state", state); LS.set("cache:stateAt", S.stateAt);
 }
 
@@ -141,7 +157,8 @@ async function submitForm(form, fn, params, okMsg) {
 /** Abgeschlossene Wochen festschreiben, damit spätere Abwesenheiten sie nicht mehr ändern. */
 async function freezeFinishedWeeks() {
   if (!S.state?.settings) return;
-  const weeks = weeksToFreeze(ctx(), today());
+  let weeks = weeksToFreeze(planCtx(), today());
+  if (!canHouseholds()) weeks = weeks.map(({ week_start, person_id }) => ({ week_start, person_id })); // Stand < 3 kennt keine Haushalte
   if (!weeks.length) return;
   try {
     const st = await rpc("api_freeze_weeks", { p_token: token, p_weeks: weeks.slice(-60) });
@@ -150,12 +167,35 @@ async function freezeFinishedWeeks() {
 }
 
 // ---------- Hilfen ----------
-function ctx() {
+/** Was die Zuständigkeit bestimmt (für alle Haushalte gleich): Wechsel, Personen, Aufenthalte, festgeschriebene Wochen. */
+function planCtx() {
   const st = S.state;
-  return { settings: st.settings, persons: st.persons, absences: st.absences, frozen: st.frozen ?? {}, items: st.items, completions: st.completions };
+  return { settings: st.settings, persons: st.persons, absences: st.absences, households: st.households, frozen: st.frozen_all };
 }
+/** Rechen-Kontext eines Haushalts: seine Bauteile, seine Zuständigkeit. */
+function ctx(hid = S.hid) {
+  const rooms = new Set(roomsOf(hid).map((r) => r.id));
+  return { ...planCtx(), household_id: hid, items: S.state.items.filter((i) => rooms.has(i.room_id)), completions: S.state.completions };
+}
+const roomsOf = (hid = S.hid) => S.state.rooms.filter((r) => r.household_id === hid);
+const household = (id) => S.state?.households.find((h) => h.id === id);
+const homeId = () => (S.state.households.find((h) => h.is_default) ?? S.state.households[0]).id;
+const multi = () => S.state.households.length > 1;                // mehr als ein Haushalt angelegt
+const canHouseholds = () => (S.state?.schema ?? 1) >= 3;          // Haushalte und "Bauteil kopieren" ab Datenbank-Stand 3
+
+/** Gewählter Haushalt: die Wahl von heute, sonst der Haushalt, in dem ich diese Woche bin, sonst das Zuhause. */
+function currentHousehold() {
+  const pick = LS.get("household");
+  if (pick && pick.day === today() && household(pick.id)) return pick.id;
+  const mine = locationInWeek(planCtx(), S.state.me?.id, weekOf(today()));
+  return household(mine) ? mine : homeId();
+}
+function chooseHousehold(id) { LS.set("household", { id, day: today() }); S.hid = id; }
+
 const personName = (id) => S.state?.persons.find((p) => p.id === id)?.name ?? "–";
 const roomName = (id) => S.state?.rooms.find((r) => r.id === id)?.name ?? "–";
+/** "Küche" bzw. bei mehreren Haushalten "Küche (Alcaufar)". */
+const roomLabel = (r) => (multi() ? `${r.name} (${household(r.household_id)?.name ?? "–"})` : r.name);
 const isMe = (id) => S.state?.me?.id === id;
 const fmtTime = (ms) => new Date(ms).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -196,6 +236,8 @@ function render() {
   $("#tabs").hidden = !hasState;
   $("#btn-settings").hidden = !hasState;
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === S.tab);
+  if (hasState) S.hid = currentHousehold();
+  renderHouseholds();
 
   const banner = $("#banner");
   if (!S.online && hasState) { banner.hidden = false; banner.textContent = `Offline – Stand vom ${fmtTime(S.stateAt)}. Änderungen sind nur online möglich.`; }
@@ -210,21 +252,38 @@ function render() {
   if (S.tab === "items") renderItems();
 }
 
+/** Umschalter im Kopf: nur sichtbar, wenn es mehr als einen Haushalt gibt. */
+function renderHouseholds() {
+  const el = $("#households");
+  const show = !!S.state && multi();
+  el.hidden = !show;
+  el.innerHTML = show ? S.state.households.map((h) => `<button type="button" class="hh ${h.id === S.hid ? "active" : ""}" data-household="${h.id}" aria-pressed="${h.id === S.hid}">${esc(h.name)}</button>`).join("") : "";
+}
+
+/** "Kai und Christina" – wer in der Woche dem gewählten Haushalt zugerechnet wird. */
+function hereNames(week) {
+  return presentIn(planCtx(), S.hid, week).map((id) => esc(personName(id))).join(" und ");
+}
+
 function headHtml({ label, week, assignee, extra }) {
   const noPlan = !S.state.settings;
   const who = noPlan ? "Kein Startmontag" : assignee ? `${esc(personName(assignee))} ist dran` : "Plan ruht";
+  const here = !noPlan && multi() && assignee ? `<div class="sub">In ${esc(household(S.hid).name)}: ${hereNames(week)}</div>` : "";
   return `<div class="deco-card week-head">
     <div class="range">${label}</div><div class="dates">${fmtWeek(week)}</div>
-    <div class="who ${assignee ? "" : "rest"}">${who}</div>
+    <div class="who ${assignee ? "" : "rest"}">${who}</div>${here}
     <div class="sub">${noPlan ? "Startmontag und Startperson unter ⚙ Einstellungen festlegen." : extra}</div>
   </div>`;
 }
+
+/** Warum der Plan ruht: bei mehreren Haushalten ist niemand hier, sonst sind alle abwesend. */
+const restText = () => (multi() ? `Niemand in ${esc(household(S.hid).name)}` : "Alle abwesend");
 
 function renderWeek() {
   const t = today();
   const c = ctx();
   const list = thisWeekList(c, t);
-  const both = list.assignee === null && S.state.settings ? "Beide abwesend – die Fristen laufen weiter." : "";
+  const both = list.assignee === null && S.state.settings ? `${restText()} – die Fristen laufen weiter.` : "";
   const nextTxt = list.nextAssignee ? `Nächste Woche: <strong>${esc(personName(list.nextAssignee))}</strong>` : "Nächste Woche: Plan ruht";
   const openN = list.rows.length;
   $("#week-head").innerHTML = headHtml({
@@ -232,8 +291,8 @@ function renderWeek() {
     extra: `${both || nextTxt} · ${openN === 0 ? "nichts offen" : openN === 1 ? "1 Bauteil offen" : `${openN} Bauteile offen`}`,
   });
 
-  const groups = groupByRoom(list.rows, S.state.rooms);
-  const hasAnyTurnus = S.state.items.some((i) => !i.archived && hasTurnus(i.turnus));
+  const groups = groupByRoom(list.rows, roomsOf());
+  const hasAnyTurnus = c.items.some((i) => !i.archived && hasTurnus(i.turnus));
   $("#week-list").innerHTML = groups.length
     ? groups.map((g) => `<h3 class="section-title"><span>${esc(g.room.name)}</span></h3><div class="rows">${g.rows.map((r) => rowHtml(r, list)).join("")}</div>`).join("")
     : `<div class="empty"><div class="big">${hasAnyTurnus ? "Alles erledigt" : "Noch kein Turnus"}</div>${hasAnyTurnus ? "Diese Woche ist nichts mehr fällig." : "Unter „Bauteile“ jedem Bauteil einen Turnus geben – dann erscheint es hier."}</div>`;
@@ -269,9 +328,9 @@ function renderNext() {
   const fromThis = list.rows.filter((r) => r.postponed).length;
   $("#next-head").innerHTML = headHtml({
     label: "Kommende Woche", week: list.week, assignee: list.assignee,
-    extra: `${list.rows.length === 0 ? "Noch nichts eingeplant" : list.rows.length === 1 ? "1 Bauteil" : `${list.rows.length} Bauteile`}${fromThis ? ` · ${fromThis} verschoben` : ""}. Was diese Woche liegen bleibt, kommt automatisch dazu.`,
+    extra: `${list.assignee === null && S.state.settings ? `${restText()}. ` : ""}${list.rows.length === 0 ? "Noch nichts eingeplant" : list.rows.length === 1 ? "1 Bauteil" : `${list.rows.length} Bauteile`}${fromThis ? ` · ${fromThis} verschoben` : ""}. Was diese Woche liegen bleibt, kommt automatisch dazu.`,
   });
-  const groups = groupByRoom(list.rows, S.state.rooms);
+  const groups = groupByRoom(list.rows, roomsOf());
   $("#next-list").innerHTML = groups.length
     ? groups.map((g) => `<h3 class="section-title"><span>${esc(g.room.name)}</span></h3><div class="rows">${g.rows.map((r) => `
       <div class="row ${r.postponed ? "postponed" : ""}" data-item="${r.item.id}">
@@ -285,10 +344,13 @@ function renderNext() {
 function renderItems() {
   const t = today();
   const rows = overview(ctx(), t).filter((r) => S.showArchived || !r.item.archived);
-  const groups = S.state.rooms
+  const groups = roomsOf()
     .map((room) => ({ room, rows: rows.filter((r) => r.item.room_id === room.id) }))
     .filter((g) => g.rows.length || !g.room.is_whole_home);
-  $("#items-list").innerHTML = groups.map((g) => `
+  const empty = `<div class="empty"><div class="big">Noch leer</div>${multi()
+    ? `In ${esc(household(S.hid).name)} gibt es noch keine Räume und Bauteile. Lege sie hier an, oder hole Bauteile aus einem anderen Haushalt: dort das Bauteil antippen und „In anderen Raum kopieren“ wählen.`
+    : "Lege oben Räume und Bauteile an."}</div>`;
+  $("#items-list").innerHTML = !groups.length ? empty : groups.map((g) => `
     <div class="room-head"><h3 class="section-title"><span>${esc(g.room.name)}</span> <span class="count">${g.rows.length || ""}</span></h3>
       ${g.room.is_whole_home ? "" : `<button type="button" class="pen" data-room="${g.room.id}" aria-label="Raum umbenennen"><svg><use href="#i-edit"/></svg></button>`}</div>
     ${g.rows.length ? `<div class="rows">${g.rows.map(itemRowHtml).join("")}</div>` : `<p class="muted small" style="text-align:center">Keine Bauteile.</p>`}`).join("");
@@ -355,7 +417,31 @@ function openItemSheet(itemId) {
       </div>
       ${it.instructions ? "" : guideBtn}
       <button type="button" class="btn ghost" data-edit-item="${it.id}">Bauteil bearbeiten</button>
+      ${canHouseholds() ? `<button type="button" class="btn ghost" data-copy-item="${it.id}">In anderen Raum kopieren</button>` : ""}
     </div>`);
+}
+
+/** Bauteil in einen anderen Raum kopieren, auch in einen anderen Haushalt. */
+function openCopy(itemId) {
+  const it = S.state.items.find((i) => i.id === itemId);
+  if (!it || !canHouseholds()) return;
+  const st = S.state;
+  const from = st.rooms.find((r) => r.id === it.room_id);
+  const taken = (r) => r.id === it.room_id || !!duplicateOf(st.items, { room_id: r.id, name: it.name });
+  // Vorauswahl: der gleichnamige Raum in einem anderen Haushalt (bzw. dessen Eintrag fürs Ganze), sonst der erste freie
+  const twin = st.rooms.find((r) => r.household_id !== from?.household_id && !taken(r) && (from?.is_whole_home ? r.is_whole_home : normName(r.name) === normName(from?.name)));
+  const pre = twin ?? st.rooms.find((r) => r.household_id !== from?.household_id && !taken(r)) ?? st.rooms.find((r) => !taken(r));
+  const opt = (r) => `<option value="${r.id}" ${taken(r) ? "disabled" : ""} ${r.id === pre?.id ? "selected" : ""}>${esc(roomLabel(r))}${r.id === it.room_id ? " – hier liegt es" : taken(r) ? " – gibt es dort schon" : ""}</option>`;
+  const options = multi()
+    ? st.households.map((h) => `<optgroup label="${esc(h.name)}">${roomsOf(h.id).map(opt).join("")}</optgroup>`).join("")
+    : roomsOf(homeId()).map(opt).join("");
+  openSheet("#dlg-copy", `${head("Bauteil kopieren")}
+    <div class="info"><b>${esc(it.name)}</b> · ${esc(from ? roomLabel(from) : "–")} · ${turnusLabel(it.turnus)}${it.instructions ? " · mit Anleitung" : ""}</div>
+    <input type="hidden" name="item_id" value="${it.id}">
+    <label class="field"><span>Kopieren nach</span><select name="room_id" required>${options}</select></label>
+    <p class="muted small">Kopiert werden Name, Turnus und Anleitung. Die Kopie gilt als noch nie erledigt${pre ? "" : ". Es gibt keinen Raum, in dem dieses Bauteil noch fehlt"}.</p>
+    <div class="error" data-error></div>
+    <div class="actions"><button type="submit" class="btn primary" ${pre ? "" : "disabled"}>Kopieren</button></div>`);
 }
 
 /** Anleitung eines Bauteils: lesen, oder (edit bzw. noch leer) eintragen und ändern. */
@@ -378,7 +464,8 @@ function openGuide(itemId, edit = false) {
 function openEditItem(itemId) {
   const it = itemId ? S.state.items.find((i) => i.id === itemId) : null;
   const tn = it?.turnus;
-  const roomOpts = S.state.rooms.map((r) => `<option value="${r.id}" ${it ? (r.id === it.room_id ? "selected" : "") : (r.is_whole_home ? "" : "")}>${esc(r.name)}</option>`).join("");
+  const hid = it ? S.state.rooms.find((r) => r.id === it.room_id)?.household_id ?? S.hid : S.hid;
+  const roomOpts = roomsOf(hid).map((r) => `<option value="${r.id}" ${r.id === it?.room_id ? "selected" : ""}>${esc(r.name)}</option>`).join("");
   openSheet("#dlg-edit", `${head(it ? "Bauteil bearbeiten" : "Neues Bauteil")}
     <input type="hidden" name="id" value="${it?.id ?? ""}">
     <label class="field"><span>Name</span><input name="name" required maxlength="80" value="${esc(it?.name ?? "")}" placeholder="z. B. Böden saugen"></label>
@@ -435,13 +522,23 @@ function openSettings() {
   const t = today();
   const week = weekOf(t);
   const abs = [...st.absences].sort((a, b) => b.from_date.localeCompare(a.from_date));
+  const m = multi();
+  const home = household(homeId());
+  const placeOf = (a) => (a.household_id === null || a.household_id === undefined ? "unterwegs" : `in ${esc(household(a.household_id)?.name ?? "–")}`);
+  const whereNow = (p) => { const loc = locationInWeek(planCtx(), p.id, week); return loc === null ? (m ? "diese Woche unterwegs" : "diese Woche abwesend") : m ? `diese Woche in ${esc(household(loc)?.name ?? "–")}` : "aktiv"; };
+  const schema = st.schema ?? 1;
   openSheet("#dlg-settings", `${head("Einstellungen")}
-    <h3 class="section-title"><span>Abwesenheiten</span></h3>
-    <div class="list">${abs.length ? abs.map((a) => `<div class="li"><div class="grow"><b>${esc(personName(a.person_id))}</b><div class="sub">${fmtDe(a.from_date, { year: true })} – ${fmtDe(a.to_date, { year: true })}${a.to_date < t ? " · vorbei" : ""}</div></div><button type="button" class="btn small ghost" data-absence="${a.id}">Ändern</button></div>`).join("") : '<p class="muted small">Keine Abwesenheiten eingetragen.</p>'}</div>
-    <div class="actions"><button type="button" class="btn" data-absence="new"><svg><use href="#i-plus"/></svg>Abwesenheit eintragen</button></div>
+    <h3 class="section-title"><span>${m ? "Aufenthalt und Abwesenheit" : "Abwesenheiten"}</span></h3>
+    ${m ? `<p class="muted small">Ohne Eintrag ist man in ${esc(home.name)}. Wer woanders ist, trägt den Aufenthalt ein; daraus ergibt sich, wer wo zuständig ist.</p>` : ""}
+    <div class="list">${abs.length ? abs.map((a) => `<div class="li"><div class="grow"><b>${esc(personName(a.person_id))}</b>${m ? ` · ${placeOf(a)}` : ""}<div class="sub">${fmtDe(a.from_date, { year: true })} – ${fmtDe(a.to_date, { year: true })}${a.to_date < t ? " · vorbei" : ""}</div></div><button type="button" class="btn small ghost" data-absence="${a.id}">Ändern</button></div>`).join("") : `<p class="muted small">${m ? "Keine Aufenthalte eingetragen." : "Keine Abwesenheiten eingetragen."}</p>`}</div>
+    <div class="actions"><button type="button" class="btn" data-absence="new"><svg><use href="#i-plus"/></svg>${m ? "Aufenthalt eintragen" : "Abwesenheit eintragen"}</button></div>
+
+    ${canHouseholds() ? `<h3 class="section-title"><span>Haushalte</span></h3>
+    <div class="list">${st.households.map((h) => { const here = presentIn(planCtx(), h.id, week).map((id) => esc(personName(id))).join(" und "); return `<div class="li"><div class="grow"><b>${esc(h.name)}</b>${h.is_default ? " (Standard)" : ""}<div class="sub">${here ? `diese Woche: ${here}` : "diese Woche niemand"}</div></div><button type="button" class="btn small ghost" data-household-edit="${h.id}">Umbenennen</button></div>`; }).join("")}</div>
+    <div class="actions"><button type="button" class="btn" data-household-edit="new"><svg><use href="#i-plus"/></svg>Haushalt anlegen</button></div>` : ""}
 
     <h3 class="section-title"><span>Personen</span></h3>
-    <div class="list">${st.persons.map((p) => `<div class="li wrap ${p.active ? "" : "inactive"}"><div class="grow"><b>${esc(p.name)}</b>${isMe(p.id) ? " (ich)" : ""}<div class="sub">${p.active ? (isAbsentInWeek(p.id, st.absences, week) ? "diese Woche abwesend" : "aktiv") : "deaktiviert"}</div></div>
+    <div class="list">${st.persons.map((p) => `<div class="li wrap ${p.active ? "" : "inactive"}"><div class="grow"><b>${esc(p.name)}</b>${isMe(p.id) ? " (ich)" : ""}<div class="sub">${p.active ? whereNow(p) : "deaktiviert"}</div></div>
       ${p.active ? `<button type="button" class="btn small ghost" data-regenerate="${p.id}">Neuer Link</button>` : ""}
       ${isMe(p.id) ? "" : `<button type="button" class="btn small ${p.active ? "danger" : ""}" data-person-active="${p.id}" data-to="${p.active ? "deactivate" : "activate"}">${p.active ? "Deaktivieren" : "Aktivieren"}</button>`}
     </div>`).join("")}</div>
@@ -454,26 +551,43 @@ function openSettings() {
         <label class="field"><span>Startmontag</span><input name="start_monday" type="date" required value="${s?.start_monday ?? week.start}"></label>
         <label class="field"><span>Startperson</span><select name="start_person_id">${personOptions(s?.start_person_id, true)}</select></label>
       </div>
-      <p class="muted small">Ab dem Startmontag wechselt die Zuständigkeit jeden Montag. Eine Änderung berechnet die Wochen ab diesem Datum neu.</p>
+      <p class="muted small">Ab dem Startmontag wechselt die Zuständigkeit jeden Montag${m ? ", solange ihr im selben Haushalt seid. Der Wechsel läuft über alle Haushalte durch" : ""}. Eine Änderung berechnet die Wochen ab diesem Datum neu.</p>
       <div class="error" data-error></div>
       <div class="actions"><button type="submit" class="btn primary">Speichern</button></div>
     </form>
 
-    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a>${canGuide() ? "" : "<br>Datenbank-Update steht noch aus: Anleitungen und die Sperre gegen doppelte Bauteile in der Datenbank fehlen bis dahin."}</p>`);
+    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a>${schema >= 3 ? "" : `<br>Datenbank-Update steht noch aus (Stand ${schema} von 3): ${schema < 2 ? "Anleitungen, die Sperre gegen doppelte Bauteile, " : ""}Haushalte und „Bauteil kopieren“ fehlen bis dahin.`}</p>`);
 }
 
 function openAbsence(absId) {
   const a = absId ? S.state.absences.find((x) => x.id === absId) : null;
-  openSheet("#dlg-absence", `${head(a ? "Abwesenheit ändern" : "Abwesenheit eintragen")}
+  const m = multi();
+  const others = S.state.households.filter((h) => !h.is_default);
+  // Vorauswahl "Wo": beim Ändern der Eintrag, sonst der gewählte Haushalt (wenn nicht das Zuhause), sonst der erste weitere
+  const place = a ? a.household_id : (others.find((h) => h.id === S.hid) ?? others[0])?.id ?? null;
+  const active = S.state.persons.filter((p) => p.active).length;
+  const everyone = !a && canHouseholds() && active > 1 ? `<option value="">${active === 2 ? "Beide" : "Alle"}</option>` : "";
+  openSheet("#dlg-absence", `${head(m ? (a ? "Aufenthalt ändern" : "Aufenthalt eintragen") : (a ? "Abwesenheit ändern" : "Abwesenheit eintragen"))}
     <input type="hidden" name="id" value="${a?.id ?? ""}">
-    <label class="field"><span>Person</span><select name="person_id">${personOptions(a?.person_id ?? S.state.me.id, true)}</select></label>
+    <label class="field"><span>Person</span><select name="person_id">${personOptions(a?.person_id ?? S.state.me.id, true)}${everyone}</select></label>
+    ${m ? `<label class="field"><span>Wo</span><select name="household_id">${others.map((h) => `<option value="${h.id}" ${h.id === place ? "selected" : ""}>in ${esc(h.name)}</option>`).join("")}<option value="" ${place === null || place === undefined ? "selected" : ""}>unterwegs (nirgends zuständig)</option></select></label>` : ""}
     <div class="field-row">
       <label class="field"><span>Von</span><input name="from_date" type="date" required value="${a?.from_date ?? today()}"></label>
       <label class="field"><span>Bis</span><input name="to_date" type="date" required value="${a?.to_date ?? today()}"></label>
     </div>
-    <p class="muted small">Eine Woche zählt als abwesend, wenn mindestens 4 der 7 Tage fehlen. Abgeschlossene Wochen ändern sich nicht mehr.</p>
+    <p class="muted small">${m ? `Ohne Eintrag ist man in ${esc(household(homeId()).name)}. Eine Woche zählt für den Ort, an dem man mindestens 4 der 7 Tage ist.` : "Eine Woche zählt als abwesend, wenn mindestens 4 der 7 Tage fehlen."} Abgeschlossene Wochen ändern sich nicht mehr.</p>
     <div class="error" data-error></div>
     <div class="actions"><button type="submit" class="btn primary">Speichern</button>${a ? `<button type="button" class="btn danger" data-delete-absence="${a.id}">Löschen</button>` : ""}</div>`);
+}
+
+function openHousehold(id) {
+  const h = id ? household(id) : null;
+  openSheet("#dlg-household", `${head(h ? "Haushalt umbenennen" : "Haushalt anlegen")}
+    <input type="hidden" name="id" value="${h?.id ?? ""}">
+    <label class="field"><span>Name</span><input name="name" required maxlength="40" value="${esc(h?.name ?? "")}" placeholder="z. B. Alcaufar"></label>
+    ${h ? "" : `<p class="muted small">Der neue Haushalt startet leer und bekommt eigene Räume, Bauteile und Erledigungen. Bauteile lassen sich aus einem anderen Haushalt kopieren. Zuständig ist dort, wer laut Aufenthalt da ist.</p>`}
+    <div class="error" data-error></div>
+    <div class="actions"><button type="submit" class="btn primary">Speichern</button></div>`);
 }
 
 function openInvite() {
@@ -543,7 +657,7 @@ function showError(form, msg) { const el = form.querySelector("[data-error]"); i
 
 // ---------- Ereignisse ----------
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-tab],[data-complete],[data-complete-custom],[data-postpone],[data-unpostpone],[data-undo],[data-edit-completion],[data-edit-item],[data-guide],[data-guide-edit],[data-item],[data-completion],[data-room],[data-close],[data-absence],[data-regenerate],[data-person-active],[data-invite],[data-my-link],[data-share],[data-copy],[data-archive],[data-turnus],[data-delete-absence],[data-reload]");
+  const el = e.target.closest("[data-tab],[data-complete],[data-complete-custom],[data-postpone],[data-unpostpone],[data-undo],[data-edit-completion],[data-edit-item],[data-guide],[data-guide-edit],[data-item],[data-completion],[data-room],[data-close],[data-absence],[data-regenerate],[data-person-active],[data-invite],[data-my-link],[data-share],[data-copy],[data-archive],[data-turnus],[data-delete-absence],[data-reload],[data-household],[data-household-edit],[data-copy-item]");
   if (!el) {
     // Tipp auf den Hintergrund eines Sheets schließt es
     if (e.target instanceof HTMLDialogElement) closeDialog(e.target);
@@ -552,6 +666,9 @@ document.addEventListener("click", async (e) => {
   const d = el.dataset;
   const num = (v) => Number(v);
   if (d.tab) { S.tab = d.tab; LS.set("tab", S.tab); render(); return; }
+  if (d.household) { chooseHousehold(num(d.household)); render(); window.scrollTo(0, 0); return; }
+  if (d.householdEdit) { openHousehold(d.householdEdit === "new" ? null : num(d.householdEdit)); return; }
+  if (d.copyItem) { openCopy(num(d.copyItem)); return; }
   if (d.close !== undefined) { closeDialog(el.closest("dialog")); return; }
   if (d.reload !== undefined) { e.preventDefault(); closeSheet("#dlg-settings"); await refreshState(); toast(S.online ? "Stand neu geladen." : "Keine Verbindung."); return; }
   if (d.complete) { await complete(num(d.complete)); return; }
@@ -639,8 +756,31 @@ $("#form-edit").addEventListener("submit", async (e) => {
 $("#form-room").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = formData(e.target);
-  const ok = await submitForm(e.target, "api_save_room", { p_id: v.id ? Number(v.id) : null, p_name: v.name }, "Gespeichert.");
+  const params = { p_id: v.id ? Number(v.id) : null, p_name: v.name };
+  if (canHouseholds() && !v.id) params.p_household_id = S.hid; // neuer Raum im gewählten Haushalt
+  const ok = await submitForm(e.target, "api_save_room", params, "Gespeichert.");
   if (ok) closeSheet("#dlg-room");
+});
+$("#form-copy").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, v = formData(f);
+  const room = S.state.rooms.find((r) => r.id === Number(v.room_id));
+  if (!room) return showError(f, "Bitte einen Raum wählen.");
+  const ok = await submitForm(f, "api_copy_item", { p_item_id: Number(v.item_id), p_room_id: room.id }, `Kopiert nach ${roomLabel(room)}.`);
+  if (ok) { closeSheet("#dlg-copy"); closeSheet("#dlg-item"); }
+});
+$("#form-household").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, v = formData(f);
+  const st = await submitForm(f, "api_save_household", { p_id: v.id ? Number(v.id) : null, p_name: v.name }, v.id ? "Gespeichert." : "Haushalt angelegt.");
+  if (!st) return;
+  closeSheet("#dlg-household");
+  if (v.id) { openSettings(); return; }
+  // Neuer Haushalt: gleich dorthin wechseln, zum Anlegen der Räume und Bauteile
+  const created = S.state.households.find((h) => normName(h.name) === normName(v.name));
+  if (created) { chooseHousehold(created.id); S.tab = "items"; LS.set("tab", S.tab); }
+  closeSheet("#dlg-settings");
+  render();
 });
 $("#form-completion").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -669,7 +809,9 @@ $("#form-absence").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target, v = formData(f);
   if (!isIsoDate(v.from_date) || !isIsoDate(v.to_date) || v.to_date < v.from_date) return showError(f, "„Bis“ muss am oder nach „Von“ liegen.");
-  const ok = await submitForm(f, "api_save_absence", { p_id: v.id ? Number(v.id) : null, p_person_id: Number(v.person_id), p_from: v.from_date, p_to: v.to_date }, "Abwesenheit gespeichert.");
+  const params = { p_id: v.id ? Number(v.id) : null, p_person_id: v.person_id ? Number(v.person_id) : null, p_from: v.from_date, p_to: v.to_date };
+  if (canHouseholds()) params.p_household_id = v.household_id ? Number(v.household_id) : null; // leer = unterwegs
+  const ok = await submitForm(f, "api_save_absence", params, "Gespeichert.");
   if (ok) { closeSheet("#dlg-absence"); openSettings(); }
 });
 $("#form-invite").addEventListener("submit", async (e) => {

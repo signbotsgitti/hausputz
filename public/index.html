@@ -48,6 +48,8 @@
         <svg><use href="#i-gear"/></svg>
       </button>
     </div>
+    <!-- Haushalt umschalten (nur bei mehr als einem Haushalt) -->
+    <nav id="households" class="households" aria-label="Haushalt" hidden></nav>
   </header>
 
   <div id="banner" class="banner" hidden></div>
@@ -106,6 +108,10 @@
   <dialog id="dlg-guide" class="sheet"><form method="dialog" class="sheet-body" id="form-guide"></form></dialog>
   <!-- Bauteil anlegen/bearbeiten -->
   <dialog id="dlg-edit" class="sheet"><form method="dialog" class="sheet-body" id="form-edit"></form></dialog>
+  <!-- Bauteil in anderen Raum kopieren -->
+  <dialog id="dlg-copy" class="sheet"><form method="dialog" class="sheet-body" id="form-copy"></form></dialog>
+  <!-- Haushalt anlegen/umbenennen -->
+  <dialog id="dlg-household" class="sheet"><form method="dialog" class="sheet-body" id="form-household"></form></dialog>
   <!-- Raum -->
   <dialog id="dlg-room" class="sheet"><form method="dialog" class="sheet-body" id="form-room"></form></dialog>
   <!-- Erledigung ändern -->

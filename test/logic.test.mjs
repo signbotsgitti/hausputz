@@ -4,7 +4,7 @@ import {
   ABSENT_DAYS_PER_WEEK, addTurnus, addMonths, weekOf, weekStart, dueDate, itemStatus, isAbsentInWeek,
   assignments, assigneeForWeek, fairnessHint, thisWeekList, nextWeekList, applyPostpone, applyUnpostpone,
   applyComplete, applyUndo, applyEditCompletion, lastCompletion, weeksToFreeze, turnusLabel, isIsoDate,
-  duplicateOf, normName,
+  duplicateOf, normName, dutyPlan, locationInWeek, placeOnDay, presentIn, homeOf, doneThisWeek, addDays,
 } from "../public/lib/logic.js";
 
 const A = "a", B = "b";
@@ -225,4 +225,129 @@ test("Doppelte Bauteile: gleicher Name im selben Raum wird erkannt, archivierte 
   assert.equal(duplicateOf(items, { room_id: "wohnen", name: "Vorhänge waschen" }), null, "anderer Raum ist erlaubt");
   assert.equal(duplicateOf(items, { room_id: "kueche", name: "Backofen" }), null, "archivierte zählen nicht");
   assert.equal(duplicateOf(items, { id: 2, room_id: "kueche", name: "Spülmaschine reinigen" })?.id, 1, "Umbenennen/Verschieben auf einen vorhandenen Namen");
+});
+
+// ---------------------------------------------------------------------------
+// Mehrere Haushalte: München (Standard) und Alcaufar. Der Ort entscheidet.
+// ---------------------------------------------------------------------------
+const M = 1, ALC = 2;
+const households = [{ id: M, name: "München", is_default: true }, { id: ALC, name: "Alcaufar", is_default: false }];
+const hctx = (over = {}) => ({ settings, persons, absences: [], frozen: {}, households, items: [], completions: [], ...over });
+const stay = (person_id, from_date, to_date, household_id = ALC, id) => ({ id, person_id, from_date, to_date, household_id });
+const away = (person_id, from_date, to_date, id) => ({ id, person_id, from_date, to_date, household_id: null });
+/** Zuständige je Woche als [München, Alcaufar] ab dem Startmontag, n Wochen. */
+const plan = (c, n) => [...dutyPlan(c, addDays("2026-11-30", 7 * (n - 1))).values()].map((m) => [m.get(M), m.get(ALC)]);
+
+test("Haushalte: Beide in München – alles wie bisher, Alcaufar ruht", () => {
+  assert.deepEqual(plan(hctx(), 4), [[A, null], [B, null], [A, null], [B, null]]);
+  assert.equal(homeOf(hctx()), M);
+  assert.equal(assigneeForWeek(hctx(), "2026-12-07"), B, "ohne household_id gilt der Standard-Haushalt");
+  assert.equal(assigneeForWeek(hctx({ household_id: ALC }), "2026-12-07"), null);
+  assert.deepEqual(presentIn(hctx(), M, weekOf("2026-12-07")), [A, B]);
+  assert.deepEqual(presentIn(hctx(), ALC, weekOf("2026-12-07")), []);
+});
+
+test("Haushalte: Einer in Alcaufar – er ist dort komplett zuständig, wer in München bleibt, für München", () => {
+  // Kai (A) ist in Woche 2 und 3 in Alcaufar
+  const c = hctx({ absences: [stay(A, "2026-12-07", "2026-12-20")] });
+  assert.deepEqual(plan(c, 3), [[A, null], [B, A], [B, A]]);
+  // Christina (B) allein in Alcaufar, ausgerechnet in ihrer eigenen München-Woche
+  const c2 = hctx({ absences: [stay(B, "2026-12-07", "2026-12-13")] });
+  assert.deepEqual(plan(c2, 2), [[A, null], [A, B]]);
+});
+
+test("Haushalte: Beide in Alcaufar – gleicher Wechsel wie in München, er läuft über beide Orte durch", () => {
+  // Woche 1 München (A), Wochen 2–3 beide in Alcaufar, ab Woche 4 wieder München
+  const c = hctx({ absences: [stay(A, "2026-12-07", "2026-12-20"), stay(B, "2026-12-07", "2026-12-20")] });
+  assert.deepEqual(plan(c, 5), [[A, null], [null, B], [null, A], [B, null], [A, null]]);
+  // Derselbe Wechsel wie ohne Reise: A, B, A, B, A – nur der Ort ist ein anderer
+  assert.deepEqual(plan(c, 5).map(([m, a]) => m ?? a), plan(hctx(), 5).map(([m]) => m));
+});
+
+test("Haushalte: Getrennte Wochen zählen für den Wechsel nicht mit", () => {
+  // Woche 1: A. Wochen 2–3: A in Alcaufar, B in München (jeder für sich). Woche 4 wieder gemeinsam: B, dann A.
+  const c = hctx({ absences: [stay(A, "2026-12-07", "2026-12-20")] });
+  assert.deepEqual(plan(c, 5), [[A, null], [B, A], [B, A], [B, null], [A, null]]);
+  // Wochen 1–2: A, B. Woche 3 getrennt. Danach weiter mit A (als hätte es die getrennte Woche nicht gegeben).
+  const c2 = hctx({ absences: [stay(B, "2026-12-14", "2026-12-20")] });
+  assert.deepEqual(plan(c2, 5), [[A, null], [B, null], [A, B], [A, null], [B, null]]);
+  // Schon die erste Woche getrennt: Beim ersten gemeinsamen Mal beginnt die Startperson
+  const c3 = hctx({ absences: [stay(B, "2026-11-30", "2026-12-06")] });
+  assert.deepEqual(plan(c3, 3), [[A, B], [A, null], [B, null]]);
+  const c4 = hctx({ settings: { ...settings, start_person_id: B }, absences: [stay(A, "2026-11-30", "2026-12-06")] });
+  assert.deepEqual(plan(c4, 3), [[B, A], [B, null], [A, null]]);
+});
+
+test("Haushalte: unterwegs heißt nirgends zuständig; wer allein übernimmt, danach ist der andere dran", () => {
+  // Woche 2: A unterwegs, B allein in München. Danach ist A dran (wie bisher bei Abwesenheit).
+  const c = hctx({ absences: [away(A, "2026-12-07", "2026-12-13")] });
+  assert.deepEqual(plan(c, 4), [[A, null], [B, null], [A, null], [B, null]]);
+  // Woche 2: A allein in Alcaufar, B unterwegs. München ruht; danach ist B dran.
+  const c2 = hctx({ absences: [stay(A, "2026-12-07", "2026-12-13"), away(B, "2026-12-07", "2026-12-13")] });
+  assert.deepEqual(plan(c2, 4), [[A, null], [null, A], [B, null], [A, null]]);
+  // Beide unterwegs: beide Pläne ruhen, der Wechsel bleibt stehen
+  const c3 = hctx({ absences: [away(A, "2026-12-07", "2026-12-13"), away(B, "2026-12-07", "2026-12-13")] });
+  assert.deepEqual(plan(c3, 3), [[A, null], [null, null], [B, null]]);
+  // Einträge ohne household_id (aus der Zeit vor den Haushalten) gelten als unterwegs
+  const c4 = hctx({ absences: [{ person_id: A, from_date: "2026-12-07", to_date: "2026-12-13" }] });
+  assert.deepEqual(plan(c4, 2), [[A, null], [B, null]]);
+});
+
+test("Haushalte: Eine Woche zählt für den Ort mit mindestens 4 Tagen; überlappende Einträge", () => {
+  const w = weekOf("2026-12-07"); // Mo 7.12. – So 13.12.
+  const loc = (absences) => locationInWeek(hctx({ absences }), A, w);
+  assert.equal(loc([]), M);
+  assert.equal(loc([stay(A, "2026-12-07", "2026-12-09")]), M, "Mo–Mi in Alcaufar: 3 Tage, die Woche zählt für München");
+  assert.equal(loc([stay(A, "2026-12-07", "2026-12-10")]), ALC, "Mo–Do: 4 Tage Alcaufar");
+  assert.equal(loc([stay(A, "2026-12-10", "2026-12-20")]), ALC, "Anreise am Donnerstag: 4 Tage Alcaufar");
+  assert.equal(loc([stay(A, "2026-12-11", "2026-12-20")]), M, "Anreise am Freitag: 4 Tage München");
+  assert.equal(loc([stay(A, "2026-12-07", "2026-12-08"), away(A, "2026-12-09", "2026-12-10")]), null, "2 Tage Alcaufar, 2 unterwegs, 3 München: nirgends 4 Tage");
+  // Überlappung: der Eintrag mit dem späteren Beginn gilt für seine Tage
+  const over = [stay(A, "2026-12-01", "2026-12-31", ALC, 1), away(A, "2026-12-09", "2026-12-12", 2)];
+  assert.equal(placeOnDay(hctx({ absences: over }), A, "2026-12-08"), ALC);
+  assert.equal(placeOnDay(hctx({ absences: over }), A, "2026-12-10"), null);
+  assert.equal(placeOnDay(hctx({ absences: over }), A, "2026-12-13"), ALC);
+  assert.equal(loc(over), null, "3 Tage Alcaufar, 4 Tage unterwegs");
+  // Gleicher Beginn: der zuletzt angelegte Eintrag gilt
+  assert.equal(placeOnDay(hctx({ absences: [away(A, "2026-12-07", "2026-12-13", 9), stay(A, "2026-12-07", "2026-12-13", ALC, 10)] }), A, "2026-12-08"), ALC);
+  // Wer nirgends 4 Tage ist, zählt nirgends: B ist dann allein zuständig
+  const c = hctx({ absences: [stay(A, "2026-12-07", "2026-12-08"), away(A, "2026-12-09", "2026-12-10")] });
+  assert.deepEqual(plan(c, 2)[1], [B, null]);
+});
+
+test("Haushalte: Festgeschriebene Wochen gelten je Haushalt und werden nicht neu berechnet", () => {
+  // Woche 2 war: B in München, A in Alcaufar. Nachträglich wird der Aufenthalt gelöscht – die Woche bleibt.
+  const frozen = { [M]: { "2026-11-30": A, "2026-12-07": B }, [ALC]: { "2026-11-30": null, "2026-12-07": A } };
+  const c = hctx({ frozen });
+  assert.deepEqual(plan(c, 4), [[A, null], [B, A], [B, null], [A, null]], "die getrennte Woche zählt auch festgeschrieben nicht mit");
+  // Ohne Festschreibung wäre Woche 2 eine normale München-Woche gewesen
+  assert.deepEqual(plan(hctx(), 4), [[A, null], [B, null], [A, null], [B, null]]);
+  // Festzuschreiben am 16.12.: je Haushalt die abgeschlossenen Wochen, die noch fehlen
+  assert.deepEqual(weeksToFreeze(hctx({ absences: [stay(A, "2026-12-07", "2026-12-13")] }), "2026-12-16"), [
+    { household_id: M, week_start: "2026-11-30", person_id: A }, { household_id: ALC, week_start: "2026-11-30", person_id: null },
+    { household_id: M, week_start: "2026-12-07", person_id: B }, { household_id: ALC, week_start: "2026-12-07", person_id: A }]);
+  assert.deepEqual(weeksToFreeze(c, "2026-12-16"), []);
+  // Ein später angelegter Haushalt bekommt die vergangenen Wochen nachgetragen
+  assert.deepEqual(weeksToFreeze(hctx({ frozen: { [M]: frozen[M] } }), "2026-12-16"), [
+    { household_id: ALC, week_start: "2026-11-30", person_id: null }, { household_id: ALC, week_start: "2026-12-07", person_id: null }]);
+});
+
+test("Haushalte: Wochenliste und Fairness-Hinweis gelten für den gewählten Haushalt", () => {
+  // Woche 14.–20.12.: beide in Alcaufar, A ist dort dran; nächste Woche B
+  const absences = [stay(A, "2026-12-14", "2026-12-27"), stay(B, "2026-12-14", "2026-12-27")];
+  const terrasse = item({ id: 7, name: "Terrasse fegen", room_id: "alc1" });
+  const c = hctx({ household_id: ALC, absences, items: [terrasse], completions: [done(1, 7, A, "2026-12-08"), done(2, 99, B, "2026-12-15")] });
+  const list = thisWeekList(c, "2026-12-16");
+  assert.deepEqual([list.assignee, list.nextAssignee], [A, B]);
+  assert.deepEqual(list.rows.map((r) => [r.item.id, r.hint]), [[7, true]]);
+  assert.deepEqual(doneThisWeek(c, "2026-12-16"), [], "Erledigungen anderer Haushalte (Bauteil 99) erscheinen nicht");
+  // In München ruht der Plan in dieser Woche; die Fristen laufen trotzdem weiter
+  const m = hctx({ household_id: M, absences, items: [item()], completions: [] });
+  const ml = thisWeekList(m, "2026-12-16");
+  assert.deepEqual([ml.assignee, ml.nextAssignee, ml.rows.length], [null, null, 1]);
+});
+
+test("Haushalte: deaktivierte Person zählt nirgends", () => {
+  const c = hctx({ persons: [persons[0], { ...persons[1], active: false }], absences: [stay(B, "2026-12-07", "2026-12-13")] });
+  assert.deepEqual(plan(c, 2), [[A, null], [A, null]]);
 });

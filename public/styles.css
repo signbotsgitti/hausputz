@@ -138,6 +138,19 @@ p { margin: 0 0 0.6em; }
 .icon-btn svg { width: 24px; height: 24px; }
 .icon-btn:active { background: rgba(240, 207, 122, 0.15); }
 
+/* Haushalt umschalten: Reiter im Kopf, der gewählte ist gefüllt */
+.households {
+  position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  max-width: 640px; margin: 0 auto; padding: 0 16px 14px;
+}
+.households[hidden] { display: none; }
+.hh {
+  min-height: 38px; padding: 0 18px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--gold); background: transparent; color: var(--gold-3);
+  letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.86em;
+}
+.hh.active { background: var(--gold-2); border-color: var(--gold-2); color: var(--on-gold); font-weight: 700; }
+
 /* ---------- Hinweisleiste (offline) ---------- */
 .banner {
   max-width: 640px; margin: 10px auto 0; padding: 8px 16px;
@@ -314,7 +327,7 @@ p { margin: 0 0 0.6em; }
 }
 .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid var(--gold-2); outline-offset: 1px; border-color: var(--gold); }
 .field textarea { display: block; min-height: 9.5em; resize: vertical; line-height: 1.45; }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; } /* minmax: Datumsfelder dürfen schrumpfen statt überzustehen */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
 .chip {
   border: 1px solid var(--gold); background: transparent; color: var(--ink);
@@ -357,7 +370,7 @@ p { margin: 0 0 0.6em; }
 .row .flag.guide svg { width: 1.15em; height: 1.15em; }
 
 /* ---------- Eine Aktion läuft: weitere Tipps sind gesperrt, ein Laufbalken zeigt es an ---------- */
-html.busy .btn, html.busy .check, html.busy .chip, html.busy .flag.guide { pointer-events: none; }
+html.busy .btn, html.busy .check, html.busy .chip, html.busy .flag.guide, html.busy .hh { pointer-events: none; }
 html.busy .btn.primary, html.busy .check { opacity: 0.55; }
 .top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; opacity: 0; }
 html.busy .top::after, html.busy .sheet[open] .sheet-body::before {
