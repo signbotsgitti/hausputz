@@ -89,15 +89,21 @@ und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Tok
 4. App schließen und erneut öffnen: Stand bleibt. Flugmodus: letzter Stand mit Zeitstempel bleibt lesbar, Änderungen
    zeigen einen Hinweis.
 
-### Datenbank aktualisieren (bei jeder Änderung an `supabase/2026-12-03-schema.sql`)
-Die App wird durch den Push auf `main` aktualisiert, die Datenbank nicht. Dafür die Schema-Datei erneut komplett
-ausführen: Supabase → „SQL Editor“ → „New query“ → gesamten Inhalt der Datei einfügen → „Run“ (die Rückfrage wegen
-„destructive operations“ bestätigen). Das Skript ist idempotent: Daten, Personen und Links bleiben erhalten, es kommen
-nur neue Spalten, Indizes und Funktionen dazu. Die Reihenfolge ist egal: Die App liest den Stand der Datenbank
-(`schema` im Gesamtstand) und blendet neue Funktionen erst ein, wenn die Datenbank sie kennt. Steht das Update noch
-aus, zeigt ⚙ Einstellungen ganz unten einen Hinweis.
+### Datenbank aktualisieren (bei jeder Änderung am Schema)
+Die App wird durch den Push auf `main` aktualisiert, die Datenbank nicht. Dafür das Update-Skript des neuen Stands
+ausführen (`supabase/<datum>-update-standN.sql`, kurz): Supabase → „SQL Editor“ → „New query“ → gesamten Inhalt
+einfügen → „Run“ (die Rückfrage wegen „destructive operations“ bestätigen). Gleichwertig ist, die komplette Datei
+`supabase/2026-12-03-schema.sql` erneut auszuführen; ein Test stellt sicher, dass beide Wege zum selben Ergebnis
+führen. Alle Skripte sind mehrfach ausführbar: Daten, Personen und Links bleiben erhalten, es kommen nur neue Spalten,
+Indizes und Funktionen dazu. Die Reihenfolge ist egal: Die App liest den Stand der Datenbank (`schema` im Gesamtstand)
+und blendet neue Funktionen erst ein, wenn die Datenbank sie kennt. Steht das Update noch aus, zeigt ⚙ Einstellungen
+ganz unten einen Hinweis.
 
-**Stand 2 (2026-12-05, App 1.1.0):** Anleitung je Bauteil (Spalte `items.instructions`, Funktion
+Bei einer künftigen Schema-Änderung: Schema-Datei anpassen, `'schema'` in `app_state` hochzählen und ein neues
+`supabase/<datum>-update-standN.sql` mit genau den Änderungen danebenlegen (der Test wendet alle Update-Skripte der
+Reihe nach auf Stand 1 an und vergleicht mit dem vollen Schema).
+
+**Stand 2 (2026-12-05, App 1.1.0, `supabase/2026-12-05-update-stand2.sql`):** Anleitung je Bauteil (Spalte `items.instructions`, Funktion
 `api_save_instructions`) und Sperre gegen doppelte Bauteile (Index `items_room_name_once`). Beim ersten Lauf führt das
 Skript vorhandene Duplikate zusammen: Je Raum und Name bleibt der älteste aktive Eintrag, die Erledigungen der Kopien
 wandern zu ihm, die Kopien werden gelöscht. Archivierte Bauteile bleiben unberührt. Vorher ansehen, was betroffen ist:
@@ -215,6 +221,7 @@ public/                 PWA (index.html, app.js, styles.css, sw.js, manifest, ic
 public/config.js        Project URL + Publishable Key (öffentlich)
 public/lib/logic.js     Rechenlogik (rein, getestet)
 supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Supabase SQL-Editor ausführen)
+supabase/2026-12-05-update-stand2.sql   Update einer bestehenden Datenbank von Stand 1 auf Stand 2
 scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
 scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo)
 test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API, Update von Stand 1 auf den aktuellen Stand)

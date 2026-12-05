@@ -1,10 +1,21 @@
 // Testhelfer: PGlite mit Schema laden und RPC wie PostgREST aufrufen (benannte Parameter).
 import { PGlite } from "@electric-sql/pglite";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 export const SCHEMA = new URL("../supabase/2026-12-03-schema.sql", import.meta.url);
 /** Schema im Stand 1 (wie am 03.12.2026 ausgeliefert), nur für den Update-Test. */
 export const SCHEMA_STAND1 = new URL("./fixtures/2026-12-03-schema-stand1.sql", import.meta.url);
+
+/** Update-Skripte (Stand 1 -> 2 -> …) in Reihenfolge; zusammen müssen sie dasselbe ergeben wie SCHEMA. */
+export const UPDATES = readdirSync(new URL("../supabase/", import.meta.url)).filter((f) => /-update-stand\d+\.sql$/.test(f)).sort()
+  .map((f) => new URL(`../supabase/${f}`, import.meta.url));
+
+/** Identische Kopie einer Datenbank (samt Rollen, Daten und Tokens). */
+export async function cloneDb(db) {
+  const copy = new PGlite({ loadDataDir: await db.dumpDataDir("none") });
+  await copy.waitReady;
+  return copy;
+}
 
 /** Leere Datenbank mit den Rollen, die es bei Supabase gibt. */
 export async function emptyDb() {

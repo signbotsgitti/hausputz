@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { freshDb, emptyDb, rpc, kaiToken, SCHEMA, SCHEMA_STAND1 } from "./_pg.mjs";
+import { freshDb, emptyDb, cloneDb, rpc, kaiToken, SCHEMA, SCHEMA_STAND1, UPDATES } from "./_pg.mjs";
 
 const today = (db) => db.query("select public.app_today()::text as d").then((r) => r.rows[0].d);
 
@@ -310,4 +310,51 @@ test("Update von Stand 1: vorhandene Duplikate werden zusammengeführt, alles an
   assert.match(st.items.find((i) => i.id === sp[0].id).instructions, /^Sieb reinigen/);
   const fns = await db.query("select proname, count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' group by 1 having count(*) > 1");
   assert.deepEqual(fns.rows, [], "keine doppelt definierten Funktionen (sonst wären Aufrufe mehrdeutig)");
+});
+
+test("Update-Skripte führen von Stand 1 zum selben Ergebnis wie das erneute Ausführen des vollen Schemas", async (t) => {
+  assert.ok(UPDATES.length >= 1, "supabase/*-update-standN.sql fehlt");
+  // Ausgangslage: Stand 1 mit Daten und Duplikaten
+  const base = await emptyDb();
+  await base.exec(readFileSync(SCHEMA_STAND1, "utf8"));
+  const tok = await kaiToken(base);
+  let st = await rpc(base, "api_state", { p_token: tok });
+  const kueche = st.rooms.find((r) => r.name === "Küche");
+  const chris = await rpc(base, "api_invite", { p_token: tok, p_name: "Christina" });
+  for (let i = 0; i < 5; i++) st = await rpc(base, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: kueche.id, ...(i === 1 ? { p_turnus_n: 4, p_turnus_unit: "weeks" } : {}) });
+  const kopien = st.items.filter((i) => i.name === "Spülmaschine reinigen");
+  await rpc(base, "api_complete", { p_token: tok, p_item_id: kopien[4].id, p_done_on: "2026-12-02" });
+  await rpc(base, "api_complete", { p_token: chris.token, p_item_id: kopien[2].id, p_done_on: "2026-12-04" });
+  await rpc(base, "api_save_absence", { p_token: tok, p_id: null, p_person_id: chris.id, p_from: "2026-12-21", p_to: "2026-12-27" });
+
+  // Zwei identische Kopien: eine bekommt das volle Schema, die andere nur die Update-Skripte
+  const viaSchema = await cloneDb(base);
+  const viaUpdate = await cloneDb(base);
+  // Kopierte Datenbanken halten den Prozess offen, deshalb am Ende ausdrücklich schließen
+  t.after(() => Promise.all([base, viaSchema, viaUpdate].map((db) => db.close())));
+  await viaSchema.exec(readFileSync(SCHEMA, "utf8"));
+  for (const f of UPDATES) await viaUpdate.exec(readFileSync(f, "utf8"));
+
+  const q = (db, sql) => db.query(sql).then((r) => r.rows);
+  const snapshot = async (db) => ({
+    functions: await q(db, "select p.proname, pg_get_function_identity_arguments(p.oid) as args, pg_get_functiondef(p.oid) as def, coalesce(p.proacl::text, '') as acl from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' order by 1, 2"),
+    columns: await q(db, "select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns where table_schema = 'public' order by table_name, ordinal_position"),
+    indexes: await q(db, "select indexname, indexdef from pg_indexes where schemaname = 'public' order by 1"),
+    constraints: await q(db, "select conrelid::regclass::text as tbl, pg_get_constraintdef(oid) as def from pg_constraint where connamespace = 'public'::regnamespace order by 1, 2"),
+    tables: await q(db, "select relname, relrowsecurity, coalesce(relacl::text, '') as acl from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by 1"),
+    items: await q(db, "select * from public.items order by id"),
+    completions: await q(db, "select * from public.completions order by id"),
+    state: await rpc(db, "api_state", { p_token: tok }),
+  });
+  const a = await snapshot(viaSchema);
+  let b = await snapshot(viaUpdate);
+  for (const k of Object.keys(a)) assert.deepEqual(b[k], a[k], `Unterschied bei: ${k}`);
+  assert.equal(a.state.schema, 2);
+  assert.equal(a.state.items.filter((i) => i.name === "Spülmaschine reinigen").length, 1);
+  assert.equal(a.functions.some((f) => f.proname === "api_save_instructions" && /anon=X/.test(f.acl)), true);
+
+  // Die Update-Skripte sind mehrfach ausführbar
+  for (const f of UPDATES) await viaUpdate.exec(readFileSync(f, "utf8"));
+  b = await snapshot(viaUpdate);
+  for (const k of Object.keys(a)) assert.deepEqual(b[k], a[k], `nach zweitem Lauf Unterschied bei: ${k}`);
 });
