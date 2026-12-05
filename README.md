@@ -82,7 +82,10 @@ Safari und die installierte App haben getrennten Speicher. Darum bleibt der Toke
 und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Token enthält.
 **Abnahmepunkt auf dem echten iPhone:**
 1. Persönlichen Link in Safari öffnen → der Wochenplan erscheint.
-2. Teilen-Symbol → „Zum Home-Bildschirm“ → Hinzufügen.
+2. Teilen-Symbol → „Zum Home-Bildschirm“. Der Dialog zeigt das Icon als Vorschau (goldenes H auf dunklem Grund).
+   Erst „Hinzufügen“ tippen, wenn die Vorschau stimmt: Das iPhone kopiert das Icon in diesem Moment einmalig und
+   aktualisiert es später nie. Zeigt der Home-Bildschirm stattdessen einen grauen Kasten mit Buchstaben, das Symbol
+   löschen und den Schritt wiederholen.
 3. App vom Home-Bildschirm starten: Der Wochenplan muss sofort erscheinen, **ohne** das Feld „Persönlichen Link
    einfügen“. Erscheint das Feld doch: Link hineinkopieren (oder aus Safari „Meinen Link teilen“), „Öffnen“ – ab dann
    bleibt die Anmeldung in der App gespeichert.
@@ -184,6 +187,10 @@ Weitere Annahmen aus der Umsetzung:
   beim allerersten Start greifen Systemschriften.
 
 ## Änderungen
+
+- **1.1.1 (2026-12-05):** SVG-Icon aus `manifest.webmanifest` entfernt (nur noch PNG). Ein SVG im Manifest führt
+  auf iOS 16.4 bis 18 dazu, dass „Zum Home-Bildschirm“ gar kein Icon übernimmt und einen Buchstaben-Kasten anlegt
+  (WebKit-Fehler 256429). Als Favicon im Seitenkopf bleibt das SVG erhalten. `test/manifest.test.mjs` prüft das.
 
 - **1.1.0 (2026-12-05):** Anleitung je Bauteil. Behoben: doppelte Bauteile. Ursache war, dass „Speichern“ während
   einer laufenden Anfrage nicht gesperrt war und die Datenbank gleiche Namen beliebig oft annahm; jedes weitere
