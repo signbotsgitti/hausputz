@@ -312,6 +312,20 @@ export function groupByRoom(rows, rooms) {
   return order.map((room) => ({ room, rows: rows.filter((r) => r.item.room_id === room.id) })).filter((g) => g.rows.length);
 }
 
+/** Name wie in der Datenbank verglichen: ohne Rand- und Mehrfach-Leerzeichen, Groß-/Kleinschreibung egal. */
+export function normName(s) {
+  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Aktives Bauteil mit demselben Namen im selben Raum (außer dem Bauteil selbst), sonst null.
+ * Archivierte zählen nicht. Die Datenbank erzwingt dieselbe Regel (Index items_room_name_once).
+ */
+export function duplicateOf(items, { id = null, room_id, name }) {
+  const n = normName(name);
+  return items.find((i) => !i.archived && i.id !== id && i.room_id === room_id && normName(i.name) === n) ?? null;
+}
+
 // ---- Zustandsübergänge (rein, für Tests; die App ruft dafür die Datenbank) ----
 
 /** Verschieben: "verschoben bis" = Montag der nächsten Woche. */

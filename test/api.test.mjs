@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { freshDb, rpc, kaiToken, SCHEMA } from "./_pg.mjs";
+import { freshDb, emptyDb, rpc, kaiToken, SCHEMA, SCHEMA_STAND1 } from "./_pg.mjs";
 
 const today = (db) => db.query("select public.app_today()::text as d").then((r) => r.rows[0].d);
 
@@ -153,4 +153,161 @@ test("Bauteile, Räume, Abwesenheiten, Einstellungen, Festschreiben", async () =
   // Ping ohne Token
   const ping = await rpc(db, "api_ping");
   assert.equal(ping.ok, true);
+});
+
+test("Doppelte Bauteile: zweites Anlegen, Umbenennen, Verschieben und Reaktivieren werden abgelehnt (409)", async () => {
+  const db = await freshDb();
+  const tok = await kaiToken(db);
+  let st = await rpc(db, "api_state", { p_token: tok });
+  assert.equal(st.schema, 2);
+  const kueche = st.rooms.find((r) => r.name === "Küche");
+  const bad = st.rooms.find((r) => r.name === "Badezimmer");
+  const count = (state, name) => state.items.filter((i) => i.name.toLowerCase() === name.toLowerCase()).length;
+
+  // Mehrfach dasselbe Anlegen (Mehrfachtipp, Wiederholung nach Funkloch): genau ein Bauteil entsteht
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: kueche.id });
+  for (const name of ["Spülmaschine reinigen", "  spülmaschine   REINIGEN "]) {
+    await assert.rejects(rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: name, p_room_id: kueche.id, p_last_done_on: "2026-11-01" }),
+      (e) => e.status === 409 && /gibt es in diesem Raum schon/.test(e.message));
+  }
+  st = await rpc(db, "api_state", { p_token: tok });
+  assert.equal(count(st, "Spülmaschine reinigen"), 1);
+  assert.equal(st.completions.length, 0, "ein abgelehntes Anlegen hinterlässt auch keine Erledigung");
+  const sp = st.items.find((i) => i.name === "Spülmaschine reinigen");
+
+  // Gleicher Name in einem anderen Raum ist erlaubt
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: bad.id });
+  assert.equal(count(st, "Spülmaschine reinigen"), 2);
+  const imBad = st.items.find((i) => i.name === "Spülmaschine reinigen" && i.room_id === bad.id);
+  // … aber nicht in denselben Raum verschieben oder auf einen vorhandenen Namen umbenennen
+  await assert.rejects(rpc(db, "api_save_item", { p_token: tok, p_id: imBad.id, p_name: imBad.name, p_room_id: kueche.id }), (e) => e.status === 409);
+  const muell = st.items.find((i) => i.name === "Mülleimer");
+  await assert.rejects(rpc(db, "api_save_item", { p_token: tok, p_id: muell.id, p_name: "spülmaschine reinigen", p_room_id: kueche.id, p_turnus_n: 2, p_turnus_unit: "weeks" }), (e) => e.status === 409);
+  st = await rpc(db, "api_state", { p_token: tok });
+  assert.equal(st.items.find((i) => i.id === muell.id).name, "Mülleimer", "abgelehnte Änderung ändert nichts");
+
+  // Bearbeiten des Bauteils selbst (gleicher Name) bleibt möglich
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: sp.id, p_name: "Spülmaschine reinigen", p_room_id: kueche.id, p_turnus_n: 4, p_turnus_unit: "weeks" });
+  assert.deepEqual(st.items.find((i) => i.id === sp.id).turnus, { n: 4, unit: "weeks" });
+
+  // Archivierte zählen nicht: archivieren, neu anlegen, altes lässt sich dann nicht reaktivieren
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: sp.id, p_name: sp.name, p_room_id: kueche.id, p_archived: true });
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: kueche.id });
+  assert.equal(st.items.filter((i) => i.name === "Spülmaschine reinigen" && i.room_id === kueche.id && !i.archived).length, 1);
+  await assert.rejects(rpc(db, "api_save_item", { p_token: tok, p_id: sp.id, p_name: sp.name, p_room_id: kueche.id, p_archived: false }), (e) => e.status === 409);
+
+  // Die Sperre sitzt in der Datenbank selbst, nicht nur in der Funktion
+  await assert.rejects(db.query("insert into public.items (name, room_id) values ('SPÜLMASCHINE REINIGEN', $1)", [kueche.id]), /items_room_name_once|duplicate key/);
+});
+
+test("Erledigen: dieselbe Erledigung (Bauteil, Person, Tag) entsteht nur einmal", async () => {
+  const db = await freshDb();
+  const tok = await kaiToken(db);
+  let st = await rpc(db, "api_state", { p_token: tok });
+  const item = st.items.find((i) => i.name === "Böden saugen");
+  const chris = await rpc(db, "api_invite", { p_token: tok, p_name: "Christina" });
+  for (let i = 0; i < 3; i++) st = await rpc(db, "api_complete", { p_token: tok, p_item_id: item.id });
+  assert.equal(st.completions.length, 1);
+  st = await rpc(db, "api_complete", { p_token: tok, p_item_id: item.id, p_done_on: "2026-11-20" });
+  st = await rpc(db, "api_complete", { p_token: tok, p_item_id: item.id, p_person_id: chris.id });
+  assert.equal(st.completions.length, 3, "anderer Tag und andere Person sind eigene Erledigungen");
+  st = await rpc(db, "api_undo_completion", { p_token: tok, p_item_id: item.id });
+  assert.equal(st.completions.length, 2, "ein Rückgängig genügt");
+});
+
+test("Anleitung: eintragen, ändern, entfernen; Zeilenumbrüche bleiben; Länge und Bauteil werden geprüft", async () => {
+  const db = await freshDb();
+  const tok = await kaiToken(db);
+  let st = await rpc(db, "api_state", { p_token: tok });
+  assert.ok(st.items.every((i) => i.instructions === null), "Startbauteile haben keine Anleitung");
+  const item = st.items.find((i) => i.name === "Abflüsse reinigen");
+  st = await rpc(db, "api_save_instructions", { p_token: tok, p_item_id: item.id, p_text: "  \r\n1. Sieb herausnehmen\r\n2. Mit heißem Wasser spülen\n\n   Kein Rohrreiniger!  \n " });
+  assert.equal(st.items.find((i) => i.id === item.id).instructions, "1. Sieb herausnehmen\n2. Mit heißem Wasser spülen\n\n   Kein Rohrreiniger!");
+  assert.equal(st.items.filter((i) => i.instructions !== null).length, 1, "nur dieses Bauteil ist betroffen");
+  // Bearbeiten des Bauteils lässt die Anleitung stehen
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: item.id, p_name: "Abflüsse reinigen", p_room_id: item.room_id, p_turnus_n: 2, p_turnus_unit: "weeks" });
+  assert.match(st.items.find((i) => i.id === item.id).instructions, /^1\. Sieb/);
+  // Andere Personen sehen und ändern dieselbe Anleitung
+  const chris = await rpc(db, "api_invite", { p_token: tok, p_name: "Christina" });
+  st = await rpc(db, "api_save_instructions", { p_token: chris.token, p_item_id: item.id, p_text: "Nur heißes Wasser." });
+  assert.equal((await rpc(db, "api_state", { p_token: tok })).items.find((i) => i.id === item.id).instructions, "Nur heißes Wasser.");
+  // Länge: 4000 Zeichen gehen, 4001 nicht (und ändern nichts)
+  st = await rpc(db, "api_save_instructions", { p_token: tok, p_item_id: item.id, p_text: "ä".repeat(4000) });
+  assert.equal(st.items.find((i) => i.id === item.id).instructions.length, 4000);
+  await assert.rejects(rpc(db, "api_save_instructions", { p_token: tok, p_item_id: item.id, p_text: "x".repeat(4001) }), (e) => e.status === 400 && /zu lang/.test(e.message));
+  // Leer entfernt die Anleitung
+  for (const leer of ["", "   \n\t ", null]) {
+    await rpc(db, "api_save_instructions", { p_token: tok, p_item_id: item.id, p_text: "x" });
+    st = await rpc(db, "api_save_instructions", { p_token: tok, p_item_id: item.id, p_text: leer });
+    assert.equal(st.items.find((i) => i.id === item.id).instructions, null);
+  }
+  await assert.rejects(rpc(db, "api_save_instructions", { p_token: tok, p_item_id: 999999, p_text: "x" }), (e) => e.status === 404);
+  await assert.rejects(rpc(db, "api_save_instructions", { p_token: "x", p_item_id: item.id, p_text: "x" }), (e) => e.status === 401);
+  const priv = await db.query("select has_function_privilege('anon', 'public.api_save_instructions(text,bigint,text)', 'execute') as ok");
+  assert.equal(priv.rows[0].ok, true);
+});
+
+test("Update von Stand 1: vorhandene Duplikate werden zusammengeführt, alles andere bleibt unverändert", async () => {
+  const db = await emptyDb();
+  await db.exec(readFileSync(SCHEMA_STAND1, "utf8"));
+  const tok = await kaiToken(db);
+  let st = await rpc(db, "api_state", { p_token: tok });
+  assert.equal(st.schema, undefined, "Stand 1 kennt noch keine Standnummer");
+  const kueche = st.rooms.find((r) => r.name === "Küche");
+  const bad = st.rooms.find((r) => r.name === "Badezimmer");
+  const chris = await rpc(db, "api_invite", { p_token: tok, p_name: "Christina" });
+
+  // So ist der Fehler entstanden: dasselbe Anlegen kommt mehrfach an, Stand 1 nimmt jedes an
+  for (let i = 0; i < 4; i++) st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: i === 3 ? "spülmaschine  reinigen" : "Spülmaschine reinigen", p_room_id: kueche.id, ...(i === 2 ? { p_turnus_n: 4, p_turnus_unit: "weeks" } : {}) });
+  const kopien = st.items.filter((i) => i.name.toLowerCase() === "spülmaschine reinigen");
+  assert.equal(kopien.length, 4);
+  for (let i = 0; i < 2; i++) st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Backofen", p_room_id: kueche.id, p_turnus_n: 3, p_turnus_unit: "months" });
+  const backofen = st.items.filter((i) => i.name === "Backofen");
+  // Erledigungen und eine Verschiebung hängen an verschiedenen Kopien
+  await rpc(db, "api_complete", { p_token: tok, p_item_id: kopien[1].id, p_done_on: "2026-12-01" });
+  await rpc(db, "api_complete", { p_token: chris.token, p_item_id: kopien[3].id, p_done_on: "2026-12-04" });
+  await rpc(db, "api_complete", { p_token: tok, p_item_id: backofen[1].id, p_done_on: "2026-11-15" });
+  const nextMonday = (await db.query("select (public.app_today() + (8 - extract(isodow from public.app_today())::int))::text as d")).rows[0].d;
+  await rpc(db, "api_postpone", { p_token: tok, p_item_id: kopien[2].id, p_until: nextMonday });
+  // Kein Duplikat: gleicher Name in anderem Raum, und eine archivierte Kopie
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: bad.id });
+  st = await rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Backofen", p_room_id: kueche.id, p_archived: true });
+  const before = (await rpc(db, "api_state", { p_token: tok }));
+
+  // Update = neues Schema über die bestehende Datenbank laufen lassen (zweimal: der zweite Lauf ändert nichts mehr)
+  await db.exec(readFileSync(SCHEMA, "utf8"));
+  const after1 = await rpc(db, "api_state", { p_token: tok });
+  await db.exec(readFileSync(SCHEMA, "utf8"));
+  st = await rpc(db, "api_state", { p_token: tok });
+  assert.deepEqual(st, after1, "zweiter Lauf ändert nichts");
+  assert.equal(st.schema, 2);
+
+  // Je Gruppe bleibt der älteste Eintrag
+  const sp = st.items.filter((i) => i.name.toLowerCase() === "spülmaschine reinigen" && i.room_id === kueche.id);
+  assert.deepEqual(sp.map((i) => i.id), [kopien[0].id]);
+  assert.deepEqual(sp[0].turnus, { n: 4, unit: "weeks" }, "fehlender Turnus kommt von einer Kopie");
+  assert.equal(sp[0].postponed_until, nextMonday, "Verschiebung einer Kopie bleibt erhalten");
+  assert.equal(sp[0].postpone_count, 1);
+  assert.equal(sp[0].instructions, null);
+  assert.deepEqual(st.completions.filter((c) => c.item_id === sp[0].id).map((c) => [c.done_on, c.person_id]), [["2026-12-01", st.me.id], ["2026-12-04", chris.id]], "Erledigungen der Kopien hängen jetzt am verbliebenen Bauteil");
+  const bo = st.items.filter((i) => i.name === "Backofen");
+  assert.deepEqual(bo.map((i) => [i.id, i.archived]), [[backofen[0].id, false], [before.items.at(-1).id, true]], "archivierte Kopie bleibt im Archiv");
+  assert.deepEqual(st.completions.filter((c) => c.item_id === backofen[0].id).map((c) => c.done_on), ["2026-11-15"]);
+  assert.equal(st.items.filter((i) => i.room_id === bad.id && i.name === "Spülmaschine reinigen").length, 1, "gleicher Name im anderen Raum bleibt");
+
+  // Nichts sonst hat sich geändert
+  assert.equal(st.completions.length, before.completions.length, "keine Erledigung geht verloren");
+  assert.equal(st.items.length, before.items.length - 4, "genau die 3 + 1 überzähligen Kopien sind weg");
+  const gone = new Set([kopien[1].id, kopien[2].id, kopien[3].id, backofen[1].id]);
+  const strip = (i) => { const { instructions, ...rest } = i; return rest; };
+  assert.deepEqual(st.items.filter((i) => i.id !== sp[0].id).map(strip), before.items.filter((i) => !gone.has(i.id) && i.id !== sp[0].id), "alle übrigen Bauteile sind unverändert");
+  for (const k of ["persons", "rooms", "absences", "settings", "frozen", "me"]) assert.deepEqual(st[k], before[k], k);
+  assert.equal((await rpc(db, "api_state", { p_token: chris.token })).me.name, "Christina", "persönliche Links gelten weiter");
+
+  // Nach dem Update sind keine neuen Duplikate mehr möglich, und die neuen Funktionen sind da
+  await assert.rejects(rpc(db, "api_save_item", { p_token: tok, p_id: null, p_name: "Spülmaschine reinigen", p_room_id: kueche.id }), (e) => e.status === 409);
+  st = await rpc(db, "api_save_instructions", { p_token: tok, p_item_id: sp[0].id, p_text: "Sieb reinigen, Maschinenreiniger, 65 °C leer laufen lassen." });
+  assert.match(st.items.find((i) => i.id === sp[0].id).instructions, /^Sieb reinigen/);
+  const fns = await db.query("select proname, count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' group by 1 having count(*) > 1");
+  assert.deepEqual(fns.rows, [], "keine doppelt definierten Funktionen (sonst wären Aufrufe mehrdeutig)");
 });

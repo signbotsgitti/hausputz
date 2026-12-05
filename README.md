@@ -89,6 +89,26 @@ und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Tok
 4. App schließen und erneut öffnen: Stand bleibt. Flugmodus: letzter Stand mit Zeitstempel bleibt lesbar, Änderungen
    zeigen einen Hinweis.
 
+### Datenbank aktualisieren (bei jeder Änderung an `supabase/2026-12-03-schema.sql`)
+Die App wird durch den Push auf `main` aktualisiert, die Datenbank nicht. Dafür die Schema-Datei erneut komplett
+ausführen: Supabase → „SQL Editor“ → „New query“ → gesamten Inhalt der Datei einfügen → „Run“ (die Rückfrage wegen
+„destructive operations“ bestätigen). Das Skript ist idempotent: Daten, Personen und Links bleiben erhalten, es kommen
+nur neue Spalten, Indizes und Funktionen dazu. Die Reihenfolge ist egal: Die App liest den Stand der Datenbank
+(`schema` im Gesamtstand) und blendet neue Funktionen erst ein, wenn die Datenbank sie kennt. Steht das Update noch
+aus, zeigt ⚙ Einstellungen ganz unten einen Hinweis.
+
+**Stand 2 (2026-12-05, App 1.1.0):** Anleitung je Bauteil (Spalte `items.instructions`, Funktion
+`api_save_instructions`) und Sperre gegen doppelte Bauteile (Index `items_room_name_once`). Beim ersten Lauf führt das
+Skript vorhandene Duplikate zusammen: Je Raum und Name bleibt der älteste aktive Eintrag, die Erledigungen der Kopien
+wandern zu ihm, die Kopien werden gelöscht. Archivierte Bauteile bleiben unberührt. Vorher ansehen, was betroffen ist:
+```sql
+select r.name as raum, i.name as bauteil, i.id, i.created_at at time zone 'Europe/Berlin' as angelegt
+from public.items i join public.rooms r on r.id = i.room_id
+where not i.archived and (i.room_id, lower(i.name)) in
+  (select room_id, lower(name) from public.items where not archived group by 1, 2 having count(*) > 1)
+order by 1, 2, 3;
+```
+
 ### Wenn Supabase das Projekt pausiert hat
 Die App zeigt dann „Keine Verbindung“ oder lädt endlos. Supabase-Dashboard → Projekt → gelber Hinweis „Project is
 paused“ → **Restore project** (dauert ein paar Minuten, Daten bleiben erhalten). Danach im Repo unter „Actions“
@@ -104,6 +124,9 @@ prüfen, ob „Supabase wachhalten“ noch aktiv ist (siehe Schritt 4).
 - **Kommende Woche:** wer dran ist, was fällig wird, plus Verschobenes („Doch diese Woche“ holt es zurück).
 - **Bauteile:** alles nach Raum mit Turnus, Status, zuletzt, nächste Fälligkeit. Anlegen, bearbeiten, archivieren,
   Räume anlegen/umbenennen. Turnus-Schnellwahl: 3 Tage, 1/2/4 Wochen, 3/6 Monate, 1 Jahr oder frei.
+- **Anleitung:** Je Bauteil lässt sich eintragen, wie die Arbeit zu tun ist (Tipp auf die Zeile → „Anleitung
+  hinzufügen“). Ist eine eingetragen, steht in jeder Liste der Knopf „Anleitung“ direkt in der Zeile; er öffnet das
+  Fenster zum Lesen, „Bearbeiten“ ändert den Text, leer speichern entfernt ihn. Beide sehen und ändern denselben Text.
 - **⚙ Einstellungen:** Abwesenheiten (für beide), Personen und Einladungslinks, Startmontag und Startperson.
 
 ## Regeln (so rechnet die App)
@@ -119,6 +142,9 @@ prüfen, ob „Supabase wachhalten“ noch aktiv ist (siehe Schritt 4).
   künftige Wochen. Ein neuer Startmontag setzt die Festschreibung ab diesem Datum zurück.
 - Erledigungen sind ein Protokoll; Rückgängig löscht die letzte, dann gilt die vorherige. Erledigen hebt eine
   Verschiebung auf. Kein Erledigt-Datum in der Zukunft.
+- Nichts entsteht doppelt: Ein Bauteilname ist je Raum nur einmal aktiv möglich (Groß-/Kleinschreibung egal,
+  archivierte zählen nicht, derselbe Name in einem anderen Raum ist erlaubt). Dieselbe Erledigung (Bauteil, Person,
+  Tag) wird nur einmal eingetragen. Während eine Aktion läuft, sind weitere Tipps gesperrt („Speichert …“).
 
 ## Annahmen (Stand 2026-12-03; offen sind noch A5, A7, A8)
 
@@ -151,6 +177,15 @@ Weitere Annahmen aus der Umsetzung:
 - **A15** (bestätigt) Schriften (Limelight, Josefin Sans) kommen von Google Fonts und werden vom Service Worker gecacht; ohne Netz
   beim allerersten Start greifen Systemschriften.
 
+## Änderungen
+
+- **1.1.0 (2026-12-05):** Anleitung je Bauteil. Behoben: doppelte Bauteile. Ursache war, dass „Speichern“ während
+  einer laufenden Anfrage nicht gesperrt war und die Datenbank gleiche Namen beliebig oft annahm; jedes weitere
+  Tippen (oder Enter plus Tipp) legte bei langsamer Verbindung ein weiteres Bauteil an, ebenso ein erneuter Versuch,
+  wenn nur die Antwort verloren ging. Meldungen waren zudem hinter dem offenen Fenster verborgen. Jetzt: Sperre
+  während des Speicherns, Meldungen im offenen Fenster, Zeitlimit von 20 s für hängende Anfragen und die Sperre in der
+  Datenbank selbst. Braucht Datenbank-Stand 2 (siehe „Datenbank aktualisieren“).
+
 ## Startdaten
 
 | Raum | Bauteil | Start-Turnus |
@@ -182,7 +217,8 @@ public/lib/logic.js     Rechenlogik (rein, getestet)
 supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Supabase SQL-Editor ausführen)
 scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
 scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo)
-test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API)
+test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API, Update von Stand 1 auf den aktuellen Stand)
+test/fixtures/          Schema im Stand 1 (03.12.2026), nur für den Update-Test
 .github/workflows/      pages.yml (Tests + Deployment), keepalive.yml (Supabase wachhalten)
 ```
 
@@ -190,12 +226,13 @@ test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API)
 
 | Funktion | Parameter | Zweck |
 |---|---|---|
-| `api_state` | – | Gesamtstand: Personen, Räume, Bauteile, Erledigungen, Abwesenheiten, Einstellungen, festgeschriebene Wochen |
-| `api_complete` | `p_item_id`, `p_done_on?`, `p_person_id?` | erledigt (Standard: heute, ich); hebt Verschiebung auf |
+| `api_state` | – | Gesamtstand: `schema` (Stand der Datenbank), Personen, Räume, Bauteile (mit `instructions`), Erledigungen, Abwesenheiten, Einstellungen, festgeschriebene Wochen |
+| `api_complete` | `p_item_id`, `p_done_on?`, `p_person_id?` | erledigt (Standard: heute, ich); hebt Verschiebung auf; dieselbe Erledigung entsteht nur einmal |
 | `api_edit_completion` | `p_id`, `p_done_on`, `p_person_id` | Erledigung ändern |
 | `api_undo_completion` | `p_item_id` | letzte Erledigung löschen |
 | `api_postpone` | `p_item_id`, `p_until` (Montag oder null) | verschieben / zurücknehmen |
-| `api_save_item` | `p_id?`, `p_name`, `p_room_id`, `p_turnus_n?`, `p_turnus_unit?`, `p_archived?`, `p_last_done_on?`, `p_last_person_id?` | Bauteil anlegen/ändern/archivieren |
+| `api_save_item` | `p_id?`, `p_name`, `p_room_id`, `p_turnus_n?`, `p_turnus_unit?`, `p_archived?`, `p_last_done_on?`, `p_last_person_id?` | Bauteil anlegen/ändern/archivieren; PT409, wenn es den Namen im Raum schon aktiv gibt |
+| `api_save_instructions` | `p_item_id`, `p_text` (bis 4000 Zeichen, leer = entfernen) | Anleitung zum Bauteil |
 | `api_save_room` | `p_id?`, `p_name` | Raum anlegen/umbenennen |
 | `api_save_absence` / `api_delete_absence` | `p_id?`, `p_person_id`, `p_from`, `p_to` / `p_id` | Abwesenheiten |
 | `api_invite` | `p_name` | Person anlegen, Token zurück |

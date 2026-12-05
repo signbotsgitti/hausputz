@@ -4,6 +4,7 @@ import {
   ABSENT_DAYS_PER_WEEK, addTurnus, addMonths, weekOf, weekStart, dueDate, itemStatus, isAbsentInWeek,
   assignments, assigneeForWeek, fairnessHint, thisWeekList, nextWeekList, applyPostpone, applyUnpostpone,
   applyComplete, applyUndo, applyEditCompletion, lastCompletion, weeksToFreeze, turnusLabel, isIsoDate,
+  duplicateOf, normName,
 } from "../public/lib/logic.js";
 
 const A = "a", B = "b";
@@ -210,4 +211,18 @@ test("Festgeschriebene Wochen werden nicht neu berechnet; nachträgliche Abwesen
 test("Deaktivierte Person wird nicht eingeplant", () => {
   const c = ctx({ persons: [persons[0], { ...persons[1], active: false }] });
   assert.deepEqual(seq(c, "2026-11-30", 3), [A, A, A]);
+});
+
+test("Doppelte Bauteile: gleicher Name im selben Raum wird erkannt, archivierte und andere Räume zählen nicht", () => {
+  assert.equal(normName("  Spülmaschine   REINIGEN "), "spülmaschine reinigen");
+  const items = [
+    item({ id: 1, name: "Spülmaschine reinigen", room_id: "kueche" }),
+    item({ id: 2, name: "Vorhänge waschen", room_id: "schlafen" }),
+    item({ id: 3, name: "Backofen", room_id: "kueche", archived: true }),
+  ];
+  assert.equal(duplicateOf(items, { room_id: "kueche", name: "spülmaschine  reinigen " })?.id, 1);
+  assert.equal(duplicateOf(items, { id: 1, room_id: "kueche", name: "Spülmaschine reinigen" }), null, "das Bauteil selbst ist kein Duplikat");
+  assert.equal(duplicateOf(items, { room_id: "wohnen", name: "Vorhänge waschen" }), null, "anderer Raum ist erlaubt");
+  assert.equal(duplicateOf(items, { room_id: "kueche", name: "Backofen" }), null, "archivierte zählen nicht");
+  assert.equal(duplicateOf(items, { id: 2, room_id: "kueche", name: "Spülmaschine reinigen" })?.id, 1, "Umbenennen/Verschieben auf einen vorhandenen Namen");
 });
