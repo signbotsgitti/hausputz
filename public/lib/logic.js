@@ -162,10 +162,10 @@ export function isPostponed(item, week) {
 }
 
 // ---------------------------------------------------------------------------
-// Abwesenheit und Wochenzuständigkeit
+// Abwesenheit (alle Einträge einer Person, gleich wohin: Tage, an denen sie nicht zu Hause ist)
 // ---------------------------------------------------------------------------
 
-/** Zahl der Tage einer Woche, an denen die Person laut Abwesenheiten fehlt. */
+/** Zahl der Tage einer Woche, an denen die Person laut Einträgen nicht zu Hause ist. */
 export function absentDaysInWeek(personId, absences, week) {
   const days = new Set();
   for (const a of absences) {
@@ -181,47 +181,131 @@ export function isAbsentInWeek(personId, absences, week) {
   return absentDaysInWeek(personId, absences, week) >= ABSENT_DAYS_PER_WEEK;
 }
 
+// ---------------------------------------------------------------------------
+// Haushalte und Aufenthalt
+// ---------------------------------------------------------------------------
+
+/** Schlüssel des einen (stillen) Haushalts, wenn der Kontext keine Haushalte kennt. */
+export const SOLO = "solo";
+
+/** Eine Woche zählt für den Ort, an dem die Person an mindestens so vielen der 7 Tage ist. */
+export const PRESENT_DAYS_PER_WEEK = 7 - ABSENT_DAYS_PER_WEEK + 1;
+
+const householdsOf = (ctx) => (ctx.households?.length ? ctx.households : [{ id: SOLO, is_default: true }]);
+const frozenOf = (ctx, hid) => (ctx.households?.length ? ctx.frozen?.[hid] : ctx.frozen) ?? {};
+
+/** Standard-Haushalt (Zuhause): Dort ist eine Person an jedem Tag, für den nichts anderes eingetragen ist. */
+export function homeOf(ctx) {
+  const hs = householdsOf(ctx);
+  return (hs.find((h) => h.is_default) ?? hs[0]).id;
+}
+
+const newer = (a, b) => (typeof a.id === "number" && typeof b.id === "number" ? a.id > b.id : String(a.id ?? "") > String(b.id ?? ""));
+
 /**
- * Zuständigkeiten vom Startmontag bis einschließlich der Woche `untilWeekStart`.
- * ctx = { settings: { start_monday, start_person_id }, persons: [{ id, active, sort }],
- *         absences: [{ person_id, from_date, to_date }], frozen: { [week_start]: person_id | null } }
- * Rückgabe: Map week_start -> person_id | null (null = "Plan ruht").
- *
- * Regel: Jeden Montag wechselt die Zuständigkeit. Ist eine Person abwesend, übernimmt die andere ohne Wechsel.
- * Nach der Rückkehr ist die Person dran, die in der letzten Woche mit Zuständigkeit nicht dran war
- * (allgemein: die anwesende Person, deren letzte Zuständigkeit am längsten zurückliegt).
- * Festgeschriebene Wochen (frozen) werden übernommen und nicht neu berechnet.
+ * Ort einer Person an einem Tag: Haushalts-ID, oder null = unterwegs (nirgends zuständig).
+ * Ein Eintrag mit household_id heißt "ist dort", einer ohne heißt "unterwegs"; ohne Eintrag ist die Person zu Hause.
+ * Überlappen sich Einträge, gilt der mit dem späteren Beginn (bei gleichem Beginn der zuletzt angelegte).
  */
-export function assignments(ctx, untilWeekStart) {
+export function placeOnDay(ctx, personId, day) {
+  let best = null;
+  for (const a of ctx.absences ?? []) {
+    if (a.person_id !== personId || a.from_date > day || a.to_date < day) continue;
+    if (!best || a.from_date > best.from_date || (a.from_date === best.from_date && newer(a, best))) best = a;
+  }
+  return best ? best.household_id ?? null : homeOf(ctx);
+}
+
+/** Haushalt, dem die Person in der Woche zugerechnet wird (dort an mindestens 4 der 7 Tage), sonst null. */
+export function locationInWeek(ctx, personId, week) {
+  const days = new Map();
+  for (let d = week.start; d <= week.end; d = addDays(d, 1)) {
+    const place = placeOnDay(ctx, personId, d);
+    if (place !== null) days.set(place, (days.get(place) ?? 0) + 1);
+  }
+  for (const [place, n] of days) if (n >= PRESENT_DAYS_PER_WEEK) return place;
+  return null;
+}
+
+const activeSorted = (ctx) => ctx.persons.filter((p) => p.active !== false)
+  .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || String(a.id).localeCompare(String(b.id)));
+
+/** Aktive Personen, die in der Woche dem Haushalt zugerechnet werden (IDs in Personenreihenfolge). */
+export function presentIn(ctx, householdId, week) {
+  return activeSorted(ctx).filter((p) => locationInWeek(ctx, p.id, week) === householdId).map((p) => p.id);
+}
+
+// ---------------------------------------------------------------------------
+// Wochenzuständigkeit
+// ---------------------------------------------------------------------------
+
+/**
+ * Zuständigkeiten aller Haushalte vom Startmontag bis einschließlich der Woche `untilWeekStart`.
+ * ctx = { settings: { start_monday, start_person_id }, persons: [{ id, active, sort }],
+ *         absences: [{ person_id, from_date, to_date, household_id? }],
+ *         households?: [{ id, is_default }], frozen }
+ * frozen: mit households { [household_id]: { [week_start]: person_id | null } }, ohne { [week_start]: person_id | null }.
+ * Rückgabe: Map week_start -> Map household_id -> person_id | null (null = "Plan ruht").
+ *
+ * Regeln:
+ * - Der Ort entscheidet: Wer in einer Woche allein in einem Haushalt ist, ist dort zuständig.
+ * - Sind mehrere im selben Haushalt, wechselt die Zuständigkeit wöchentlich: Dran ist die anwesende Person,
+ *   deren letzte Zuständigkeit am längsten zurückliegt (zu Beginn die Startperson).
+ * - Es gibt einen einzigen Wechsel über alle Haushalte: Er läuft weiter, egal in welchem Haushalt man gerade ist.
+ * - Wochen, in denen in verschiedenen Haushalten verschiedene Personen zuständig sind (jede für sich), zählen
+ *   für den Wechsel nicht mit: Danach geht es dort weiter, wo der Wechsel stand.
+ * - Ist niemand in einem Haushalt, ruht dessen Plan.
+ * - Festgeschriebene Wochen (frozen) werden übernommen und nicht neu berechnet.
+ */
+export function dutyPlan(ctx, untilWeekStart) {
   const out = new Map();
   const { settings } = ctx;
   if (!settings?.start_monday) return out;
-  const persons = [...ctx.persons].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || String(a.id).localeCompare(String(b.id)));
-  const frozen = ctx.frozen ?? {};
-  const lastDuty = new Map(); // person_id -> Wochenindex der letzten Zuständigkeit
+  const persons = activeSorted(ctx);
+  const households = householdsOf(ctx);
+  const lastDuty = new Map(); // person_id -> Wochenindex der letzten allein getragenen Zuständigkeit
   let idx = 0;
-  let started = false;
   for (let ws = weekStart(settings.start_monday); ws <= untilWeekStart; ws = addDays(ws, 7), idx++) {
-    let who;
-    if (Object.hasOwn(frozen, ws)) {
-      who = frozen[ws];
-    } else {
-      const week = { start: ws, end: addDays(ws, 6) };
-      const present = persons.filter((p) => p.active !== false && !isAbsentInWeek(p.id, ctx.absences ?? [], week));
-      if (present.length === 0) who = null;
-      else if (!started) who = (present.find((p) => p.id === settings.start_person_id) ?? present[0]).id;
+    const week = { start: ws, end: addDays(ws, 6) };
+    let where = null; // Ort je Person, nur bei Bedarf berechnet
+    const perHousehold = new Map();
+    for (const h of households) {
+      const frozen = frozenOf(ctx, h.id);
+      let who;
+      if (Object.hasOwn(frozen, ws)) who = frozen[ws] ?? null;
       else {
-        let best = null, bestIdx = Infinity;
-        for (const p of present) {
-          const li = lastDuty.has(p.id) ? lastDuty.get(p.id) : -1;
-          if (li < bestIdx) { best = p; bestIdx = li; }
-        }
-        who = best.id;
+        where ??= new Map(persons.map((p) => [p.id, locationInWeek(ctx, p.id, week)]));
+        const present = persons.filter((p) => where.get(p.id) === h.id);
+        who = present.length === 0 ? null : present.length === 1 ? present[0].id : pickNext(present, lastDuty, settings.start_person_id);
       }
+      perHousehold.set(h.id, who);
     }
-    if (who !== null && who !== undefined) { lastDuty.set(who, idx); started = true; }
-    out.set(ws, who ?? null);
+    const onDuty = new Set([...perHousehold.values()].filter((v) => v !== null && v !== undefined));
+    if (onDuty.size === 1) lastDuty.set([...onDuty][0], idx);
+    out.set(ws, perHousehold);
   }
+  return out;
+}
+
+/** Unter mehreren Anwesenden: wessen letzte Zuständigkeit am längsten zurückliegt; war noch niemand dran, die Startperson. */
+function pickNext(present, lastDuty, startPersonId) {
+  let best = [], bestIdx = Infinity;
+  for (const p of present) {
+    const li = lastDuty.has(p.id) ? lastDuty.get(p.id) : -1;
+    if (li < bestIdx) { best = [p]; bestIdx = li; } else if (li === bestIdx) best.push(p);
+  }
+  if (best.length > 1 && bestIdx === -1) return (best.find((p) => p.id === startPersonId) ?? best[0]).id;
+  return best[0].id;
+}
+
+/**
+ * Zuständigkeiten eines Haushalts (ctx.household_id, sonst der Standard-Haushalt):
+ * Map week_start -> person_id | null. Regeln siehe dutyPlan.
+ */
+export function assignments(ctx, untilWeekStart) {
+  const hid = ctx.household_id ?? homeOf(ctx);
+  const out = new Map();
+  for (const [ws, perHousehold] of dutyPlan(ctx, untilWeekStart)) out.set(ws, perHousehold.get(hid) ?? null);
   return out;
 }
 
@@ -231,12 +315,21 @@ export function assigneeForWeek(ctx, weekStartStr) {
   return assignments(ctx, ws).get(ws) ?? null;
 }
 
-/** Abgeschlossene Wochen (vor der laufenden), die noch nicht festgeschrieben sind. */
+/**
+ * Abgeschlossene Wochen (vor der laufenden), die noch nicht festgeschrieben sind, für alle Haushalte.
+ * Mit ctx.households trägt jeder Eintrag die household_id.
+ */
 export function weeksToFreeze(ctx, today) {
   const current = weekStart(today);
-  const all = assignments(ctx, addDays(current, -7));
+  const multi = !!ctx.households?.length;
   const res = [];
-  for (const [ws, who] of all) if (ws < current && !Object.hasOwn(ctx.frozen ?? {}, ws)) res.push({ week_start: ws, person_id: who });
+  for (const [ws, perHousehold] of dutyPlan(ctx, addDays(current, -7))) {
+    if (ws >= current) continue;
+    for (const [hid, who] of perHousehold) {
+      if (Object.hasOwn(frozenOf(ctx, hid), ws)) continue;
+      res.push(multi ? { household_id: hid, week_start: ws, person_id: who } : { week_start: ws, person_id: who });
+    }
+  }
   return res;
 }
 
@@ -292,11 +385,12 @@ export function nextWeekList(ctx, today) {
   return { week: next, assignee, rows };
 }
 
-/** Erledigungen innerhalb der laufenden Woche, neueste zuerst. */
+/** Erledigungen der Bauteile aus ctx.items innerhalb der laufenden Woche, neueste zuerst. */
 export function doneThisWeek(ctx, today) {
   const week = weekOf(today);
+  const ids = new Set(ctx.items.map((i) => i.id));
   return ctx.completions
-    .filter((c) => c.done_on >= week.start && c.done_on <= week.end)
+    .filter((c) => ids.has(c.item_id) && c.done_on >= week.start && c.done_on <= week.end)
     .sort((a, b) => b.done_on.localeCompare(a.done_on) || seq(b).localeCompare(seq(a)));
 }
 

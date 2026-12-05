@@ -118,6 +118,11 @@ where not i.archived and (i.room_id, lower(i.name)) in
 order by 1, 2, 3;
 ```
 
+**Stand 3 (2026-12-05, App 1.2.0, `supabase/2026-12-05-update-stand3.sql`):** Haushalte (Tabelle `households`,
+`rooms.household_id`), Aufenthalt je Eintrag (`absences.household_id`, leer = unterwegs), festgeschriebene Wochen je
+Haushalt, Funktionen `api_save_household` und `api_copy_item`. Der bisherige Bestand wird zum Standard-Haushalt
+„München“. Setzt Stand 2 voraus; fehlt er, bricht das Skript mit einem Hinweis ab und ändert nichts.
+
 ### Wenn Supabase das Projekt pausiert hat
 Die App zeigt dann „Keine Verbindung“ oder lädt endlos. Supabase-Dashboard → Projekt → gelber Hinweis „Project is
 paused“ → **Restore project** (dauert ein paar Minuten, Daten bleiben erhalten). Danach im Repo unter „Actions“
@@ -136,7 +141,16 @@ prüfen, ob „Supabase wachhalten“ noch aktiv ist (siehe Schritt 4).
 - **Anleitung:** Je Bauteil lässt sich eintragen, wie die Arbeit zu tun ist (Tipp auf die Zeile → „Anleitung
   hinzufügen“). Ist eine eingetragen, steht in jeder Liste der Knopf „Anleitung“ direkt in der Zeile; er öffnet das
   Fenster zum Lesen, „Bearbeiten“ ändert den Text, leer speichern entfernt ihn. Beide sehen und ändern denselben Text.
-- **⚙ Einstellungen:** Abwesenheiten (für beide), Personen und Einladungslinks, Startmontag und Startperson.
+- **Bauteil kopieren:** Tipp auf die Zeile → „In anderen Raum kopieren“. Kopiert werden Name, Turnus und Anleitung,
+  keine Erledigungen (die Kopie gilt als noch nie erledigt). Das Ziel kann auch ein Raum in einem anderen Haushalt
+  sein; vorgeschlagen wird der gleichnamige Raum dort. Räume, in denen es das Bauteil schon gibt, sind gesperrt.
+- **Haushalte:** Unter ⚙ Einstellungen → „Haushalt anlegen“ entsteht ein weiterer Haushalt (z. B. Alcaufar). Er
+  startet leer und hat eigene Räume, Bauteile und Erledigungen. Ab zwei Haushalten erscheint oben ein Umschalter.
+  Die App öffnet mit dem Haushalt, in dem man laut Aufenthalt diese Woche ist; eine Wahl von Hand gilt bis Tagesende.
+- **Aufenthalt:** Ohne Eintrag ist man im Standard-Haushalt (München). Wer woanders ist, trägt unter ⚙ Einstellungen
+  den Aufenthalt ein (Person oder „Beide“, wo, von, bis). „Unterwegs“ heißt: nirgends zuständig.
+- **⚙ Einstellungen:** Aufenthalte und Abwesenheiten (für beide), Haushalte, Personen und Einladungslinks,
+  Startmontag und Startperson.
 
 ## Regeln (so rechnet die App)
 
@@ -144,11 +158,16 @@ prüfen, ob „Supabase wachhalten“ noch aktiv ist (siehe Schritt 4).
   sofort fällig. Ohne Turnus nicht eingeplant („Turnus fehlt“).
 - Fällig = Fälligkeit spätestens am Sonntag der laufenden Woche; sonst erledigt. Liegengebliebenes bleibt fällig.
 - Zuständigkeit wechselt jeden Montag ab Startmontag/Startperson, nicht über Kalenderwochen (2026 hat KW 53).
-- Abwesend in einer Woche = mindestens 4 von 7 Tagen fehlen (`ABSENT_DAYS_PER_WEEK` in `logic.js`). Dann übernimmt
-  die andere Person ohne Wechsel; danach ist dran, wer in der letzten Woche mit Zuständigkeit nicht dran war.
-  Beide weg = „Plan ruht“, Fristen laufen weiter.
-- Abgeschlossene Wochen werden festgeschrieben (`week_assignments`); spätere Abwesenheiten ändern nur laufende und
-  künftige Wochen. Ein neuer Startmontag setzt die Festschreibung ab diesem Datum zurück.
+- Der Ort entscheidet (`dutyPlan` in `logic.js`): Eine Woche zählt für den Haushalt, in dem man an mindestens 4 der
+  7 Tage ist; ohne Eintrag ist das der Standard-Haushalt. Wer in einer Woche allein in einem Haushalt ist, ist dort
+  zuständig. Sind beide im selben Haushalt, wechseln sie: Dran ist, wessen letzte Zuständigkeit am längsten
+  zurückliegt. Ist niemand dort (oder sind alle unterwegs), ruht der Plan dieses Haushalts; die Fristen laufen weiter.
+- Es gibt einen einzigen Wechsel über alle Haushalte: Nach gemeinsamen Wochen in Alcaufar geht es in München dort
+  weiter, wo der Wechsel steht. Wochen, in denen jeder für sich in einem anderen Haushalt zuständig ist, zählen für
+  den Wechsel nicht mit. Übernimmt jemand allein, weil die andere Person unterwegs ist, ist danach die andere dran.
+- Überlappen sich Einträge einer Person, gilt für einen Tag der Eintrag mit dem späteren Beginn.
+- Abgeschlossene Wochen werden je Haushalt festgeschrieben (`week_assignments`); spätere Einträge ändern nur laufende
+  und künftige Wochen. Ein neuer Startmontag setzt die Festschreibung ab diesem Datum zurück.
 - Erledigungen sind ein Protokoll; Rückgängig löscht die letzte, dann gilt die vorherige. Erledigen hebt eine
   Verschiebung auf. Kein Erledigt-Datum in der Zukunft.
 - Nichts entsteht doppelt: Ein Bauteilname ist je Raum nur einmal aktiv möglich (Groß-/Kleinschreibung egal,
@@ -187,6 +206,10 @@ Weitere Annahmen aus der Umsetzung:
   beim allerersten Start greifen Systemschriften.
 
 ## Änderungen
+
+- **1.2.0 (2026-12-05):** Mehrere Haushalte (z. B. München und Alcaufar) mit eigenem Bestand und einem gemeinsamen
+  Wochenwechsel; zuständig ist, wer laut Aufenthalt da ist. Bauteil in einen anderen Raum kopieren, auch in einen
+  anderen Haushalt. Braucht Datenbank-Stand 3; bis dahin läuft die App wie bisher und blendet beides aus.
 
 - **1.1.1 (2026-12-05):** SVG-Icon aus `manifest.webmanifest` entfernt (nur noch PNG). Ein SVG im Manifest führt
   auf iOS 16.4 bis 18 dazu, dass „Zum Home-Bildschirm“ gar kein Icon übernimmt und einen Buchstaben-Kasten anlegt
@@ -229,6 +252,7 @@ public/config.js        Project URL + Publishable Key (öffentlich)
 public/lib/logic.js     Rechenlogik (rein, getestet)
 supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Supabase SQL-Editor ausführen)
 supabase/2026-12-05-update-stand2.sql   Update einer bestehenden Datenbank von Stand 1 auf Stand 2
+supabase/2026-12-05-update-stand3.sql   Update von Stand 2 auf Stand 3 (Haushalte, Bauteil kopieren)
 scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
 scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo)
 test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API, Update von Stand 1 auf den aktuellen Stand)
@@ -240,19 +264,21 @@ test/fixtures/          Schema im Stand 1 (03.12.2026), nur für den Update-Test
 
 | Funktion | Parameter | Zweck |
 |---|---|---|
-| `api_state` | – | Gesamtstand: `schema` (Stand der Datenbank), Personen, Räume, Bauteile (mit `instructions`), Erledigungen, Abwesenheiten, Einstellungen, festgeschriebene Wochen |
+| `api_state` | – | Gesamtstand: `schema` (Stand der Datenbank), Personen, Haushalte, Räume (mit `household_id`), Bauteile (mit `instructions`), Erledigungen, Aufenthalte/Abwesenheiten (mit `household_id`), Einstellungen, festgeschriebene Wochen (`frozen_all` je Haushalt; `frozen` = Standard-Haushalt für ältere App-Versionen) |
 | `api_complete` | `p_item_id`, `p_done_on?`, `p_person_id?` | erledigt (Standard: heute, ich); hebt Verschiebung auf; dieselbe Erledigung entsteht nur einmal |
 | `api_edit_completion` | `p_id`, `p_done_on`, `p_person_id` | Erledigung ändern |
 | `api_undo_completion` | `p_item_id` | letzte Erledigung löschen |
 | `api_postpone` | `p_item_id`, `p_until` (Montag oder null) | verschieben / zurücknehmen |
 | `api_save_item` | `p_id?`, `p_name`, `p_room_id`, `p_turnus_n?`, `p_turnus_unit?`, `p_archived?`, `p_last_done_on?`, `p_last_person_id?` | Bauteil anlegen/ändern/archivieren; PT409, wenn es den Namen im Raum schon aktiv gibt |
 | `api_save_instructions` | `p_item_id`, `p_text` (bis 4000 Zeichen, leer = entfernen) | Anleitung zum Bauteil |
-| `api_save_room` | `p_id?`, `p_name` | Raum anlegen/umbenennen |
-| `api_save_absence` / `api_delete_absence` | `p_id?`, `p_person_id`, `p_from`, `p_to` / `p_id` | Abwesenheiten |
+| `api_copy_item` | `p_item_id`, `p_room_id` | Bauteil in einen anderen Raum kopieren (Name, Turnus, Anleitung); PT409, wenn es dort schon eines mit dem Namen gibt |
+| `api_save_room` | `p_id?`, `p_name`, `p_household_id?` | Raum anlegen (im Haushalt, sonst Standard-Haushalt) oder umbenennen; Name je Haushalt eindeutig |
+| `api_save_household` | `p_id?`, `p_name` | Haushalt anlegen (leer, mit Eintrag „Ganzes Haus“) oder umbenennen |
+| `api_save_absence` / `api_delete_absence` | `p_id?`, `p_person_id` (leer beim Anlegen = alle Aktiven), `p_from`, `p_to`, `p_household_id?` (leer = unterwegs) / `p_id` | Aufenthalt bzw. Abwesenheit |
 | `api_invite` | `p_name` | Person anlegen, Token zurück |
 | `api_person_action` | `p_id`, `p_action` regenerate/deactivate/activate/rename, `p_name?` | Personen verwalten |
 | `api_save_settings` | `p_start_monday`, `p_start_person_id` | Wochenwechsel |
-| `api_freeze_weeks` | `p_weeks` JSON | abgeschlossene Wochen festschreiben |
+| `api_freeze_weeks` | `p_weeks` JSON (je Eintrag `week_start`, `person_id`, `household_id?`) | abgeschlossene Wochen je Haushalt festschreiben |
 | `api_ping` | (kein Token) | Wachhalten |
 
 Fehlercodes: PT400 Eingabe, PT401 Link ungültig, PT403 deaktiviert, PT404 unbekannt, PT409 Konflikt.
