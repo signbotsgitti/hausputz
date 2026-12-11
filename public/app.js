@@ -6,7 +6,7 @@ import {
   duplicateOf, normName, locationInWeek, presentIn,
 } from "./lib/logic.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.2.2";
 const RPC_TIMEOUT_MS = 20000; // hängende Anfragen (z. B. nach dem Aufwecken des iPhones) abbrechen
 const GUIDE_MAX = 4000;       // Zeichen je Anleitung (wie in der Datenbank)
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -49,6 +49,8 @@ const S = {
   tab: LS.get("tab", "week"), showArchived: false, online: navigator.onLine, error: null,
   hid: null, // gewählter Haushalt, wird bei jedem Rendern bestimmt (siehe currentHousehold)
 };
+// Neue Version auf dem Server (siehe checkVersion): erkannte Version, Zeit der letzten Prüfung, Neuladen läuft
+let newVersion = null, lastVersionCheck = 0, updating = false;
 
 /** Heutiges Datum in Europe/Berlin als "YYYY-MM-DD" (unabhängig von der Gerätezeitzone). */
 function today() {
@@ -385,6 +387,7 @@ function closeDialog(dlg) {
   const i = sheetStack.indexOf(dlg);
   if (i >= 0) { sheetStack.splice(i, 1); placeToast(); }
   if (dlg.open) dlg.close();
+  if (!sheetStack.length) applyUpdate(); // eine bereitliegende neue Version übernehmen, sobald kein Fenster mehr offen ist
 }
 function closeSheet(id) { closeDialog($(id)); }
 // Sicherheitsnetz für Schließen ohne closeDialog (z. B. Escape-Taste)
@@ -556,7 +559,7 @@ function openSettings() {
       <div class="actions"><button type="submit" class="btn primary">Speichern</button></div>
     </form>
 
-    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a>${schema >= 3 ? "" : `<br>Datenbank-Update steht noch aus (Stand ${schema} von 3): ${schema < 2 ? "Anleitungen, die Sperre gegen doppelte Bauteile, " : ""}Haushalte und „Bauteil kopieren“ fehlen bis dahin.`}</p>`);
+    <p class="muted tiny" style="text-align:center;margin-top:18px">Hausputz ${VERSION}${newVersion ? ` (Version ${esc(newVersion)} liegt bereit)` : ""} · Stand geladen ${S.stateAt ? fmtTime(S.stateAt) : "–"} · <a href="#" data-reload style="color:inherit">neu laden</a>${schema >= 3 ? "" : `<br>Datenbank-Update steht noch aus (Stand ${schema} von 3): ${schema < 2 ? "Anleitungen, die Sperre gegen doppelte Bauteile, " : ""}Haushalte und „Bauteil kopieren“ fehlen bis dahin.`}</p>`);
 }
 
 function openAbsence(absId) {
@@ -670,7 +673,14 @@ document.addEventListener("click", async (e) => {
   if (d.householdEdit) { openHousehold(d.householdEdit === "new" ? null : num(d.householdEdit)); return; }
   if (d.copyItem) { openCopy(num(d.copyItem)); return; }
   if (d.close !== undefined) { closeDialog(el.closest("dialog")); return; }
-  if (d.reload !== undefined) { e.preventDefault(); closeSheet("#dlg-settings"); await refreshState(); toast(S.online ? "Stand neu geladen." : "Keine Verbindung."); return; }
+  if (d.reload !== undefined) {
+    e.preventDefault();
+    await checkVersion(true);                 // liegt eine neue Version bereit, lädt das Schließen des Fensters sie
+    closeSheet("#dlg-settings");
+    if (updating) return;
+    await refreshState(); toast(S.online ? "Stand neu geladen." : "Keine Verbindung.");
+    return;
+  }
   if (d.complete) { await complete(num(d.complete)); return; }
   if (d.completeCustom) { openCompletion({ itemId: num(d.completeCustom) }); return; }
   if (d.postpone) { await postpone(num(d.postpone)); return; }
@@ -848,11 +858,50 @@ $("#login-btn").addEventListener("click", () => {
 });
 
 // Abgleich beim Öffnen, bei Rückkehr in die App und bei Netzwechsel
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshState(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshState(); checkVersion(); } });
 window.addEventListener("online", () => { S.online = true; refreshState(); });
 window.addEventListener("offline", () => { S.online = false; render(); });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+// ---------- Neue Version übernehmen ----------
+// Eine installierte App bleibt auf dem iPhone oft tagelang im Speicher: Beim Antippen wird sie nur fortgesetzt und
+// lädt nichts neu. Deshalb fragt sie beim Start und bei jeder Rückkehr den Server nach seiner Version (version.json)
+// und lädt sich bei einer Abweichung selbst neu. Das geschieht nur, wenn kein Fenster offen ist und nichts gespeichert
+// wird, und je Version höchstens einmal in 10 Minuten, damit nie ein Neulade-Kreis entsteht.
+const UPDATE_RETRY_MS = 10 * 60 * 1000;
+
+async function checkVersion(force = false) {
+  if (!navigator.onLine) return;
+  if (!force && Date.now() - lastVersionCheck < 60 * 1000) return applyUpdate();
+  lastVersionCheck = Date.now();
+  try {
+    const res = await fetch("./version.json", { cache: "no-store" });
+    if (!res.ok) return;
+    const v = (await res.json()).version;
+    newVersion = typeof v === "string" && v !== VERSION ? v : null;
+  } catch { return; /* keine Verbindung oder Datei fehlt: beim nächsten Mal */ }
+  await applyUpdate();
+}
+
+async function applyUpdate() {
+  if (!newVersion || updating || busy || sheetStack.length) return;
+  const tried = LS.get("updateTried");
+  if (tried && tried.version === newVersion && Date.now() - tried.at < UPDATE_RETRY_MS) return; // schon versucht
+  updating = true;
+  LS.set("updateTried", { version: newVersion, at: Date.now() });
+  try {
+    // Erst den Service Worker erneuern: Der neue fragt bei jedem Laden den Server, so kommt sicher der neue Stand.
+    const sw = navigator.serviceWorker;
+    const reg = await sw?.getRegistration();
+    if (reg) {
+      const changed = new Promise((resolve) => sw.addEventListener("controllerchange", resolve, { once: true }));
+      await reg.update();
+      if (reg.installing || reg.waiting) await Promise.race([changed, new Promise((resolve) => setTimeout(resolve, 4000))]);
+    }
+  } catch { /* dann eben ohne */ }
+  location.reload();
+}
 
 // Manifest zur Laufzeit mit persönlicher start_url erzeugen, damit die installierte App mit Token startet.
 function installManifest() {
@@ -876,3 +925,4 @@ installManifest();
 
 render();
 refreshState();
+checkVersion();
