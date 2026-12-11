@@ -82,7 +82,7 @@ Safari und die installierte App haben getrennten Speicher. Darum bleibt der Toke
 und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Token enthält.
 **Abnahmepunkt auf dem echten iPhone:**
 1. Persönlichen Link in Safari öffnen → der Wochenplan erscheint.
-2. Teilen-Symbol → „Zum Home-Bildschirm“. Der Dialog zeigt das Icon als Vorschau (goldenes H auf dunklem Grund).
+2. Teilen-Symbol → „Zum Home-Bildschirm“. Der Dialog zeigt das Icon als Vorschau (goldene Sprühflasche auf dunklem Grund).
    Erst „Hinzufügen“ tippen, wenn die Vorschau stimmt: Das iPhone kopiert das Icon in diesem Moment einmalig und
    aktualisiert es später nie. Zeigt der Home-Bildschirm stattdessen einen grauen Kasten mit Buchstaben, das Symbol
    löschen und den Schritt wiederholen.
@@ -207,6 +207,14 @@ Weitere Annahmen aus der Umsetzung:
 
 ## Änderungen
 
+- **1.2.2 (2026-12-11):** Neues App-Icon: goldene Sprühflasche mit Glanzstern auf dunklem Grund statt des
+  Buchstabens H (`public/icons/icon.svg`; die PNGs entstehen daraus mit `npm run icons`). Das maskierbare Icon zeigt
+  das Motiv auf 88 % verkleinert, damit Android es nicht anschneidet; das Apple-Touch-Icon bleibt vollflächig. Die
+  Verweise im Seitenkopf tragen `?v=2`, damit kein altes Bild aus dem Zwischenspeicher kommt – bei jedem neuen Icon
+  hochzählen. **Auf dem iPhone ändert sich das Symbol auf dem Home-Bildschirm nie von selbst:** in der App
+  ⚙ → „Meinen Link teilen“ → „Kopieren“, den Link in Safari einfügen und öffnen, wie in Schritt 6 neu zum
+  Home-Bildschirm hinzufügen und erst danach das alte Symbol löschen.
+
 - **1.2.1 (2026-12-05):** Die App übernimmt neue Versionen von selbst. Bisher startete sie nach einer
   Veröffentlichung oft mit dem alten Stand: Das iPhone setzt eine installierte App nur fort, statt sie neu zu laden,
   und GitHub Pages lässt den Browser Dateien bis zu 10 Minuten weiterverwenden. Jetzt fragt die App beim Start und
@@ -264,7 +272,8 @@ supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Sup
 supabase/2026-12-05-update-stand2.sql   Update einer bestehenden Datenbank von Stand 1 auf Stand 2
 supabase/2026-12-05-update-stand3.sql   Update von Stand 2 auf Stand 3 (Haushalte, Bauteil kopieren)
 scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
-scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo)
+scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo). Nach einem
+                        neuen Icon zusätzlich `?v=…` in index.html hochzählen
 test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API, Update von Stand 1 auf den aktuellen Stand)
 test/fixtures/          Schema im Stand 1 (03.12.2026), nur für den Update-Test
 .github/workflows/      pages.yml (Tests + Deployment), keepalive.yml (Supabase wachhalten)

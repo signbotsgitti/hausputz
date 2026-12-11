@@ -6,7 +6,7 @@ import {
   duplicateOf, normName, locationInWeek, presentIn,
 } from "./lib/logic.js";
 
-const VERSION = "1.2.1";
+const VERSION = "1.2.2";
 const RPC_TIMEOUT_MS = 20000; // hängende Anfragen (z. B. nach dem Aufwecken des iPhones) abbrechen
 const GUIDE_MAX = 4000;       // Zeichen je Anleitung (wie in der Datenbank)
 const $ = (sel, root = document) => root.querySelector(sel);

@@ -1,6 +1,6 @@
 {
   "name": "hausputz",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "description": "Putzplan-PWA für Kai und Christina: Wochenplan, Fälligkeiten, Fairness (Supabase + GitHub Pages)",

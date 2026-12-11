@@ -1,5 +1,5 @@
 // Service Worker: App-Shell offline verfügbar; den letzten Datenstand hält die App selbst in localStorage.
-const VERSION = "hausputz-v1.2.1";
+const VERSION = "hausputz-v1.2.2";
 const BASE = self.registration.scope; // z. B. https://user.github.io/hausputz/
 const SHELL = ["", "index.html", "app.js", "styles.css", "config.js", "lib/logic.js", "manifest.webmanifest",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"].map((p) => new URL(p, BASE).href);

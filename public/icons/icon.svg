@@ -1,35 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f5d98b"/><stop offset=".5" stop-color="#d9ad4e"/><stop offset="1" stop-color="#b88a2e"/>
+    <linearGradient id="nacht" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a3036"/><stop offset="1" stop-color="#0b1418"/>
+    </linearGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="90" x2="0" y2="440">
+      <stop offset="0" stop-color="#f8e09a"/><stop offset=".5" stop-color="#e0b558"/><stop offset="1" stop-color="#c2953a"/>
     </linearGradient>
     <clipPath id="r"><rect width="512" height="512" rx="96"/></clipPath>
   </defs>
   <g clip-path="url(#r)">
-    <rect width="512" height="512" fill="#0f1a1e"/>
-    <!-- Sonnenstrahlen -->
-    <g fill="#f0cf7a" opacity=".09" transform="translate(256 430)">
-      <path d="M0 0L-520 -300L-520 -220Z"/><path d="M0 0L-520 -140L-520 -60Z"/><path d="M0 0L-520 20L-520 100Z"/>
-      <path d="M0 0L-430 -520L-350 -520Z"/><path d="M0 0L-270 -520L-190 -520Z"/><path d="M0 0L-110 -520L-30 -520Z"/>
-      <path d="M0 0L50 -520L130 -520Z"/><path d="M0 0L210 -520L290 -520Z"/><path d="M0 0L370 -520L450 -520Z"/>
-      <path d="M0 0L520 -300L520 -220Z"/><path d="M0 0L520 -140L520 -60Z"/><path d="M0 0L520 20L520 100Z"/>
+    <rect width="512" height="512" fill="url(#nacht)"/>
+    <!-- Sonnenstrahlen hinter der Flasche -->
+    <path fill="#f0cf7a" opacity=".06" d="M230 270L130.8 -483.5L329.2 -483.5ZM230 270L520.8 -432.1L692.7 -332.9ZM230 270L832.9 -192.7L932.1 -20.8ZM230 270L983.5 170.8L983.5 369.2Z
+      M230 270L932.1 560.8L832.9 732.7ZM230 270L692.7 872.9L520.8 972.1ZM230 270L329.2 1023.5L130.8 1023.5ZM230 270L-60.8 972.1L-232.7 872.9Z
+      M230 270L-372.9 732.7L-472.1 560.8ZM230 270L-523.5 369.2L-523.5 170.8ZM230 270L-472.1 -20.8L-372.9 -192.7ZM230 270L-232.7 -332.9L-60.8 -432.1Z"/>
+    <!-- Motiv: Sprühflasche. scripts/make-icons.mjs verkleinert diese Gruppe für das maskierbare Icon. -->
+    <g id="motiv">
+      <g transform="translate(-10 0)">
+        <!-- Flaschenkörper, Hals, Sprühkopf, Düse -->
+        <path fill="url(#gold)" d="M140 318Q140 268 178 254H262Q300 268 300 318V404Q300 432 272 432H168Q140 432 140 404Z"/>
+        <rect fill="url(#gold)" x="190" y="216" width="60" height="44" rx="6"/>
+        <path fill="url(#gold)" d="M182 222V158Q182 128 212 128H306Q326 128 326 148V166Q326 178 314 178H258V222Z"/>
+        <rect fill="url(#gold)" x="322" y="140" width="24" height="26" rx="5"/>
+        <!-- Abzug -->
+        <path fill="none" stroke="url(#gold)" stroke-width="18" stroke-linecap="round" d="M278 184Q312 198 300 244"/>
+        <!-- Glanzstern als Etikett -->
+        <path fill="#111f24" d="M220 300Q227.5 336.5 264 344Q227.5 351.5 220 388Q212.5 351.5 176 344Q212.5 336.5 220 300Z"/>
+        <!-- Sprühnebel und Glanzstern -->
+        <g stroke="#fff8e6" stroke-width="16" stroke-linecap="round">
+          <path d="M372 153H420"/><path d="M368 124L408 96"/><path d="M368 182L408 210"/>
+        </g>
+        <path fill="#fff8e6" d="M408 276Q413.8 304.2 442 310Q413.8 315.8 408 344Q402.2 315.8 374 310Q402.2 304.2 408 276Z"/>
+      </g>
     </g>
-    <!-- Doppelrahmen -->
-    <rect x="34" y="34" width="444" height="444" fill="none" stroke="url(#gold)" stroke-width="6"/>
-    <rect x="48" y="48" width="416" height="416" fill="none" stroke="#d9ad4e" stroke-width="2" opacity=".6"/>
-    <!-- stilisiertes H aus gestuften Blöcken -->
-    <g fill="url(#gold)">
-      <rect x="128" y="130" width="54" height="252"/>
-      <rect x="330" y="130" width="54" height="252"/>
-      <rect x="182" y="232" width="148" height="48"/>
-    </g>
-    <!-- Stufen oben -->
-    <g fill="#f5d98b" opacity=".95">
-      <rect x="116" y="112" width="78" height="12"/><rect x="318" y="112" width="78" height="12"/>
-      <rect x="116" y="388" width="78" height="12"/><rect x="318" y="388" width="78" height="12"/>
-    </g>
-    <!-- Raute als Mittelpunkt -->
-    <path d="M256 236l20 20-20 20-20-20z" fill="#0f1a1e"/>
-    <path d="M256 244l12 12-12 12-12-12z" fill="#f5d98b"/>
   </g>
 </svg>
