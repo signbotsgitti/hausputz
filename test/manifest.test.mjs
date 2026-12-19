@@ -18,8 +18,9 @@ test("Manifest: nur PNG-Icons, alle Dateien vorhanden", () => {
 
 test("Apple-Touch-Icon: vorhandenes PNG, 180 x 180, ohne Transparenz", () => {
   const html = readFileSync(pub("index.html"), "utf8");
-  const href = html.match(/<link rel="apple-touch-icon"[^>]*href="([^"]+)"/)?.[1] ?? "";
-  assert.match(href, /\.png$/);
+  const link = html.match(/<link rel="apple-touch-icon"[^>]*href="([^"]+)"/)?.[1] ?? "";
+  assert.match(link, /\.png(\?v=\d+)?$/);
+  const href = link.replace(/\?.*$/, ""); // Versionszusatz (?v=2) gehört nicht zum Dateinamen
   const png = readFileSync(pub(href));
   assert.equal(png.subarray(1, 4).toString("latin1"), "PNG");
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 180]);

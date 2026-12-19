@@ -3,13 +3,15 @@
 // Optional: DEV_TODAY=2026-12-16 setzt das Datum der Datenbank (app_today) für Tests.
 //           DEV_SCHEMA=test/fixtures/2026-12-03-schema-stand1.sql startet mit einem anderen (älteren) Schema.
 //           DEV_SQL=datei.sql lädt danach zusätzliches SQL (z. B. Testdaten).
+//           DEV_ROOT=/pfad/ liefert die App aus einem anderen Ordner (Kopie von public/, um ein Update nachzustellen).
+//           DEV_CACHE="max-age=600" setzt den Cache-Control der App-Dateien wie bei GitHub Pages (Standard: no-store).
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
 const PORT = Number(process.argv[2] ?? 8788);
-const ROOT = new URL("../public/", import.meta.url).pathname;
+const ROOT = process.env.DEV_ROOT ?? new URL("../public/", import.meta.url).pathname;
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "application/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml" };
 
 const db = new PGlite();
@@ -48,5 +50,6 @@ createServer(async (req, res) => {
   if (!file.startsWith(ROOT)) return send(403, "forbidden", "text/plain");
   if (file.endsWith("/")) file += "index.html";
   if (!existsSync(file)) return send(404, "not found", "text/plain");
-  send(200, readFileSync(file), MIME[extname(file)] ?? "application/octet-stream");
+  res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Cache-Control": process.env.DEV_CACHE ?? "no-store" });
+  res.end(readFileSync(file));
 }).listen(PORT, () => console.log(`Dev-Server: http://localhost:${PORT}/?u=${kai}`));
