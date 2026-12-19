@@ -6,7 +6,7 @@ import {
   duplicateOf, normName, locationInWeek, presentIn,
 } from "./lib/logic.js";
 
-const VERSION = "1.2.2";
+const VERSION = "1.2.3";
 const RPC_TIMEOUT_MS = 20000; // hängende Anfragen (z. B. nach dem Aufwecken des iPhones) abbrechen
 const GUIDE_MAX = 4000;       // Zeichen je Anleitung (wie in der Datenbank)
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -912,9 +912,9 @@ function installManifest() {
     start_url: `${base}?u=${token}`, display: "standalone", orientation: "portrait",
     background_color: "#0f1a1e", theme_color: "#0f1a1e", lang: "de",
     icons: [
-      { src: `${base}icons/icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: `${base}icons/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: `${base}icons/icon-512-maskable.png`, sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: `${base}icons/icon-v2-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: `${base}icons/icon-v2-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: `${base}icons/icon-v2-512-maskable.png`, sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
   const link = document.querySelector('link[rel="manifest"]') ?? Object.assign(document.createElement("link"), { rel: "manifest" });
