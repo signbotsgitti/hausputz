@@ -85,7 +85,8 @@ und die App erzeugt das Manifest zur Laufzeit mit einer `start_url`, die den Tok
 2. Teilen-Symbol → „Zum Home-Bildschirm“. Der Dialog zeigt das Icon als Vorschau (goldene Sprühflasche auf dunklem Grund).
    Erst „Hinzufügen“ tippen, wenn die Vorschau stimmt: Das iPhone kopiert das Icon in diesem Moment einmalig und
    aktualisiert es später nie. Zeigt der Home-Bildschirm stattdessen einen grauen Kasten mit Buchstaben, das Symbol
-   löschen und den Schritt wiederholen.
+   löschen und den Schritt wiederholen. Zeigt die Vorschau ein altes Icon: Einstellungen → Safari → Erweitert →
+   Websitedaten → nur `signbotsgitti.github.io` löschen, iPhone neu starten, Schritt 1 und 2 wiederholen.
 3. App vom Home-Bildschirm starten: Der Wochenplan muss sofort erscheinen, **ohne** das Feld „Persönlichen Link
    einfügen“. Erscheint das Feld doch: Link hineinkopieren (oder aus Safari „Meinen Link teilen“), „Öffnen“ – ab dann
    bleibt die Anmeldung in der App gespeichert.
@@ -207,11 +208,19 @@ Weitere Annahmen aus der Umsetzung:
 
 ## Änderungen
 
+- **1.2.3 (2026-12-19):** Icon-Dateien heißen jetzt nach ihrer Fassung (`icon-v2.svg`, `icon-v2-192.png`,
+  `icon-v2-512.png`, `icon-v2-512-maskable.png`, `apple-touch-icon-v2.png`); die alten Namen gibt es nicht mehr. Anlass:
+  Auf Christinas iPhone erschien nach Löschen und neu Hinzufügen weiter das alte Icon. Das iPhone hält Icons unter
+  bekanntem Namen im Zwischenspeicher fest; 1.2.2 hatte nur dem Apple-Touch-Icon einen Zusatz (`?v=2`) gegeben, die
+  Icons im Manifest liefen noch unter den alten Namen. Die Bilder sind unverändert. **Bei jedem neuen Icon neue
+  Dateinamen vergeben** (Ablauf oben in `scripts/make-icons.mjs`); `test/manifest.test.mjs` meldet vergessene Verweise
+  und übrig gebliebene alte Dateien.
+
 - **1.2.2 (2026-12-19):** Neues App-Icon: goldene Sprühflasche mit Glanzstern auf dem Etikett, dunkler Grund, statt des
-  Buchstabens H (`public/icons/icon.svg`; die PNGs entstehen daraus mit `npm run icons`). Das maskierbare Icon zeigt
+  Buchstabens H (SVG in `public/icons/`; die PNGs entstehen daraus mit `npm run icons`). Das maskierbare Icon zeigt
   das Motiv auf 86 % verkleinert, damit Android es nicht anschneidet; das Apple-Touch-Icon bleibt vollflächig. Die
-  Verweise im Seitenkopf tragen `?v=2`, damit kein altes Bild aus dem Zwischenspeicher kommt – bei jedem neuen Icon
-  hochzählen. **Auf dem iPhone ändert sich das Symbol auf dem Home-Bildschirm nie von selbst:** in der App
+  Verweise im Seitenkopf trugen `?v=2`, damit kein altes Bild aus dem Zwischenspeicher kommt (reichte nicht, ab 1.2.3
+  durch neue Dateinamen ersetzt). **Auf dem iPhone ändert sich das Symbol auf dem Home-Bildschirm nie von selbst:** in der App
   ⚙ → „Meinen Link teilen“ → „Kopieren“, den Link in Safari einfügen und öffnen, wie in Schritt 6 neu zum
   Home-Bildschirm hinzufügen und erst danach das alte Symbol löschen.
 
@@ -272,8 +281,8 @@ supabase/2026-12-03-schema.sql   Schema, RLS, API-Funktionen, Startdaten (im Sup
 supabase/2026-12-05-update-stand2.sql   Update einer bestehenden Datenbank von Stand 1 auf Stand 2
 supabase/2026-12-05-update-stand3.sql   Update von Stand 2 auf Stand 3 (Haushalte, Bauteil kopieren)
 scripts/dev-server.mjs  lokaler Server (statisch + RPC auf PGlite)
-scripts/make-icons.mjs  PNG-Icons aus icons/icon.svg (Playwright/Chromium nötig; PNGs liegen im Repo). Nach einem
-                        neuen Icon zusätzlich `?v=…` in index.html hochzählen
+scripts/make-icons.mjs  PNG-Icons aus icons/icon-<Fassung>.svg (Playwright/Chromium nötig; PNGs liegen im Repo).
+                        Neues Icon = neue Fassung im Dateinamen, Ablauf steht oben im Skript
 test/                   node:test (Logik: 13 Pflichtfälle + Zusatz, SQL-API, Update von Stand 1 auf den aktuellen Stand)
 test/fixtures/          Schema im Stand 1 (03.12.2026), nur für den Update-Test
 .github/workflows/      pages.yml (Tests + Deployment), keepalive.yml (Supabase wachhalten)

@@ -1,8 +1,8 @@
 // Service Worker: App-Shell offline verfügbar; den letzten Datenstand hält die App selbst in localStorage.
-const VERSION = "hausputz-v1.2.2";
+const VERSION = "hausputz-v1.2.3";
 const BASE = self.registration.scope; // z. B. https://user.github.io/hausputz/
 const SHELL = ["", "index.html", "app.js", "styles.css", "config.js", "lib/logic.js", "manifest.webmanifest",
-  "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"].map((p) => new URL(p, BASE).href);
+  "icons/icon-v2.svg", "icons/icon-v2-192.png", "icons/icon-v2-512.png", "icons/apple-touch-icon-v2.png"].map((p) => new URL(p, BASE).href);
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 self.addEventListener("install", (e) => {

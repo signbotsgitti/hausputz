@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 
 const pub = (p) => new URL(`../public/${p.replace(/^\.\//, "")}`, import.meta.url);
 
@@ -32,4 +32,32 @@ test("Zur Laufzeit erzeugtes Manifest (app.js) nennt nur vorhandene PNG-Icons", 
   const srcs = [...app.matchAll(/src: `\$\{base\}([^`]+)`/g)].map((m) => m[1]);
   assert.ok(srcs.length >= 2, "Icons im Laufzeit-Manifest nicht gefunden");
   for (const s of srcs) { assert.match(s, /\.png$/); assert.ok(existsSync(pub(s)), `${s} fehlt`); }
+});
+
+// Hintergrund: Das iPhone behält ein Icon unter bekanntem Namen im Zwischenspeicher, auch nach Löschen und neu
+// Hinzufügen der App. Darum trägt jede Icon-Datei ihre Fassung im Namen (REV in scripts/make-icons.mjs), und ein
+// neues Icon bekommt neue Namen. Dieser Test meldet vergessene Verweise und übrig gebliebene alte Dateien.
+test("Icon-Dateien: alle Verweise tragen die aktuelle Fassung, jede Datei wird verwendet, jeder Verweis existiert", () => {
+  const rev = readFileSync(new URL("../scripts/make-icons.mjs", import.meta.url), "utf8").match(/^const REV = "([^"]+)"/m)?.[1];
+  assert.ok(rev, "REV in scripts/make-icons.mjs nicht gefunden");
+  const sources = {
+    "index.html": /href="\.\/icons\/([^"?]+)(\?[^"]*)?"/g,
+    "manifest.webmanifest": /"\.\/icons\/([^"?]+)"/g,
+    "app.js": /\$\{base\}icons\/([^`?]+)`/g,
+    "sw.js": /"icons\/([^"?]+)"/g,
+  };
+  const used = new Set();
+  for (const [file, re] of Object.entries(sources)) {
+    const found = [...readFileSync(pub(file), "utf8").matchAll(re)];
+    assert.ok(found.length > 0, `${file}: keine Icon-Verweise gefunden`);
+    for (const m of found) {
+      assert.equal(m[2] ?? "", "", `${file}: ${m[1]} ohne ?-Zusatz verweisen; neue Fassung = neuer Dateiname`);
+      assert.ok(m[1].includes(`-${rev}`), `${file}: ${m[1]} trägt nicht die Fassung ${rev}`);
+      assert.ok(existsSync(pub(`icons/${m[1]}`)), `${file}: icons/${m[1]} fehlt`);
+      used.add(m[1]);
+    }
+  }
+  const files = readdirSync(pub("icons"));
+  for (const f of files) assert.ok(used.has(f), `icons/${f} wird nirgends verwendet (alte Fassung löschen)`);
+  assert.equal(files.length, 5, "erwartet: SVG, 192, 512, 512 maskierbar, Apple-Touch-Icon");
 });
