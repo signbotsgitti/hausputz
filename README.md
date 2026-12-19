@@ -207,9 +207,9 @@ Weitere Annahmen aus der Umsetzung:
 
 ## Änderungen
 
-- **1.2.2 (2026-12-11):** Neues App-Icon: goldene Sprühflasche mit Glanzstern auf dunklem Grund statt des
+- **1.2.2 (2026-12-19):** Neues App-Icon: goldene Sprühflasche mit Glanzstern auf dem Etikett, dunkler Grund, statt des
   Buchstabens H (`public/icons/icon.svg`; die PNGs entstehen daraus mit `npm run icons`). Das maskierbare Icon zeigt
-  das Motiv auf 88 % verkleinert, damit Android es nicht anschneidet; das Apple-Touch-Icon bleibt vollflächig. Die
+  das Motiv auf 86 % verkleinert, damit Android es nicht anschneidet; das Apple-Touch-Icon bleibt vollflächig. Die
   Verweise im Seitenkopf tragen `?v=2`, damit kein altes Bild aus dem Zwischenspeicher kommt – bei jedem neuen Icon
   hochzählen. **Auf dem iPhone ändert sich das Symbol auf dem Home-Bildschirm nie von selbst:** in der App
   ⚙ → „Meinen Link teilen“ → „Kopieren“, den Link in Safari einfügen und öffnen, wie in Schritt 6 neu zum

@@ -16,7 +16,7 @@
       M230 270L-372.9 732.7L-472.1 560.8ZM230 270L-523.5 369.2L-523.5 170.8ZM230 270L-472.1 -20.8L-372.9 -192.7ZM230 270L-232.7 -332.9L-60.8 -432.1Z"/>
     <!-- Motiv: Sprühflasche. scripts/make-icons.mjs verkleinert diese Gruppe für das maskierbare Icon. -->
     <g id="motiv">
-      <g transform="translate(-10 0)">
+      <g transform="translate(8 0)">
         <!-- Flaschenkörper, Hals, Sprühkopf, Düse -->
         <path fill="url(#gold)" d="M140 318Q140 268 178 254H262Q300 268 300 318V404Q300 432 272 432H168Q140 432 140 404Z"/>
         <rect fill="url(#gold)" x="190" y="216" width="60" height="44" rx="6"/>
@@ -26,11 +26,10 @@
         <path fill="none" stroke="url(#gold)" stroke-width="18" stroke-linecap="round" d="M278 184Q312 198 300 244"/>
         <!-- Glanzstern als Etikett -->
         <path fill="#111f24" d="M220 300Q227.5 336.5 264 344Q227.5 351.5 220 388Q212.5 351.5 176 344Q212.5 336.5 220 300Z"/>
-        <!-- Sprühnebel und Glanzstern -->
+        <!-- Sprühnebel -->
         <g stroke="#fff8e6" stroke-width="16" stroke-linecap="round">
           <path d="M372 153H420"/><path d="M368 124L408 96"/><path d="M368 182L408 210"/>
         </g>
-        <path fill="#fff8e6" d="M408 276Q413.8 304.2 442 310Q413.8 315.8 408 344Q402.2 315.8 374 310Q402.2 304.2 408 276Z"/>
       </g>
     </g>
   </g>

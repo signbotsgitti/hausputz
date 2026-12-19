@@ -16,11 +16,11 @@ function swap(text, from, to) {
   return text.replace(from, to);
 }
 // full:   ohne abgerundete Ecken, vollflächig. Das iPhone und Android schneiden die Form selbst zu.
-// shrink: Motiv auf 88 % verkleinert. Android darf maskierbare Icons bis auf einen Kreis von 80 % der Breite
-//         beschneiden; das Motiv reicht unverkleinert bis etwa 87 % und würde dort angeschnitten.
+// shrink: Motiv auf 86 % verkleinert. Android darf maskierbare Icons bis auf einen Kreis von 80 % der Breite
+//         beschneiden; das Motiv reicht unverkleinert bis etwa 92 % und würde dort angeschnitten.
 async function render(size, { full = false, shrink = false, file }) {
   let inner = full ? swap(svg, 'rx="96"', 'rx="0"') : svg;
-  if (shrink) inner = swap(inner, '<g id="motiv">', '<g id="motiv" transform="translate(256 256) scale(.88) translate(-256 -256)">');
+  if (shrink) inner = swap(inner, '<g id="motiv">', '<g id="motiv" transform="translate(256 256) scale(.86) translate(-256 -256)">');
   await page.setViewportSize({ width: size, height: size });
   await page.setContent(`<html><body style="margin:0;background:transparent">${inner.replace("<svg ", `<svg width="${size}" height="${size}" `)}</body></html>`);
   const buf = await page.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
